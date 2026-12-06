@@ -1,0 +1,762 @@
+param(
+    [string]$Root,
+    [string[]]$Install,
+    [string[]]$Uninstall,
+    [switch]$NoGui
+)
+
+$ErrorActionPreference = 'Stop'
+
+function T([string]$b) {
+    return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b))
+}
+
+$Variants = @(
+__VARIANTS_PS__
+)
+
+$Lang = @{
+__LANG_PS__
+}
+
+$IconB64 = @{
+__ICONS_PS__
+}
+
+$PatcherCs = @'
+__PATCHER_CS__
+'@
+
+if (-not ('PhoenixPatcher' -as [type])) {
+    Add-Type -TypeDefinition $PatcherCs -ReferencedAssemblies System.Drawing -ErrorAction Stop
+}
+
+function Get-DefaultRoot {
+    $short = Join-Path $env:USERPROFILE 'Downloads\71F7~1'
+    if (Test-Path $short) { return (Join-Path $short 'Phoenix12') }
+    return (Join-Path $env:LOCALAPPDATA 'Phoenix12')
+}
+
+$EngineBlock = {
+    param($sync)
+
+    function Add-ELog([string]$m) {
+        $ts = [DateTime]::Now.ToString('HH:mm:ss')
+        [void]$sync.Logs.Add("[$ts] $m")
+    }
+
+    function Copy-Tree([string]$src, [string]$dst) {
+        if (-not (Test-Path $src)) { throw "missing: $src" }
+        $null = New-Item -ItemType Directory -Path $dst -Force
+        $rc = Get-Command robocopy.exe -ErrorAction SilentlyContinue
+        if ($rc) {
+            & $rc.Source $src $dst /E /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XF 'Discord.exe.old*' 'sunbird.exe.old*' | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE): $src" }
+        } else {
+            Copy-Item (Join-Path $src '*') $dst -Recurse -Force
+        }
+    }
+
+    function Get-VRoot([string]$slug) {
+        return (Join-Path $sync.Root $slug)
+    }
+
+    function New-VShortcut($v) {
+        $vroot = Get-VRoot $v.Slug
+        $app = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
+        $launcher = Join-Path $vroot 'launcher.cmd'
+        $ws = New-Object -ComObject WScript.Shell
+        $desktop = [Environment]::GetFolderPath('Desktop')
+        $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+        $name = 'Discord ' + $v.Short + '.lnk'
+        foreach ($dir in @($desktop, $start)) {
+            if (-not (Test-Path $dir)) { continue }
+            $lnk = Join-Path $dir $name
+            $s = $ws.CreateShortcut($lnk)
+            $s.TargetPath = $launcher
+            $s.WorkingDirectory = $vroot
+            $s.IconLocation = $app + ',0'
+            $s.Description = $v.Name
+            $s.WindowStyle = 7
+            $s.Save()
+        }
+    }
+
+    function Ensure-Phoenix($v) {
+        $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
+        $baseExe = Join-Path $baseApp 'Discord.exe'
+        if (-not (Test-Path $baseExe)) { throw $sync.Lang.NoBase }
+        try {
+            Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+            $bmp = [System.Drawing.Icon]::ExtractAssociatedIcon($baseExe).ToBitmap()
+            $col = $bmp.GetPixel(16, 2)
+            $hue = $col.GetHue()
+            $bmp.Dispose()
+            if ($hue -ge 20 -and $hue -le 40) {
+                Add-ELog $sync.Lang.MainLocked
+                return
+            }
+        } catch {}
+        Add-ELog $sync.Lang.PhoenixApplied
+        $running = Get-CimInstance Win32_Process -Filter "Name='Discord.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -and $_.CommandLine -like ('*' + $baseExe + '*') }
+        if ($running) {
+            $cache = Join-Path $sync.Root '.cache'
+            $null = New-Item -ItemType Directory -Path $cache -Force
+            $tmp = Join-Path $cache 'phoenix-main.exe'
+            Copy-Item $baseExe $tmp -Force
+            [void][PhoenixPatcher]::Patch($tmp, $v.Hex, $null)
+            $old = Join-Path $baseApp 'Discord.exe.old'
+            if (Test-Path $old) { $old = Join-Path $baseApp 'Discord.exe.old2' }
+            Rename-Item $baseExe $old -Force
+            Move-Item $tmp $baseExe -Force
+        } else {
+            Get-ChildItem $baseApp -Filter 'Discord.exe.old*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            [void][PhoenixPatcher]::Patch($baseExe, $v.Hex, $null)
+        }
+    }
+
+    function Install-One($v) {
+        $vroot = Get-VRoot $v.Slug
+        if ($v.Main) {
+            Ensure-Phoenix $v
+            return
+        }
+        if (Test-Path (Join-Path $vroot 'launcher.cmd')) {
+            Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
+            return
+        }
+
+        $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
+        $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
+        if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) { throw $sync.Lang.NoBase }
+        if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
+
+        $local = Join-Path $vroot 'Local'
+        $app = Join-Path $local 'DiscordPhoenix\app'
+        $sun = Join-Path $local 'Sunbird'
+        $roam = Join-Path $vroot 'Roaming'
+        $null = New-Item -ItemType Directory -Path $app, $sun, $roam -Force
+
+        Add-ELog ($sync.Lang.Copying + ' ' + $v.Short)
+        Copy-Tree $baseApp $app
+        Copy-Tree $baseSun $sun
+
+        $cmd = @'
+@echo off
+set "LOCALAPPDATA=%~dp0Local"
+set "APPDATA=%~dp0Roaming"
+set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
+start "" "%~dp0Local\Sunbird\sunbird.exe"
+exit /b 0
+'@
+        Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $cmd -Encoding ASCII
+
+        Add-ELog ($sync.Lang.Patching + ' ' + $v.Short)
+        $res = [PhoenixPatcher]::Patch((Join-Path $app 'Discord.exe'), $v.Hex, $v.Id)
+        Add-ELog ("  " + $res)
+
+        Add-ELog ($sync.Lang.Shortcut + ' ' + $v.Short)
+        New-VShortcut $v
+        Add-ELog ([string]::Format($sync.Lang.FinishedVariant, $v.Short))
+    }
+
+    function Uninstall-One($v) {
+        if ($v.Main) { return }
+        $vroot = Get-VRoot $v.Slug
+        if (-not (Test-Path $vroot)) {
+            Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
+            return
+        }
+        Add-ELog ([string]::Format($sync.Lang.Uninstalling, $v.Short))
+        Get-CimInstance Win32_Process -Filter "Name='Discord.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -and $_.CommandLine -like ('*' + $vroot + '*') } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+        for ($i = 0; $i -lt 6; $i++) {
+            try { Remove-Item $vroot -Recurse -Force -ErrorAction Stop; break }
+            catch { Start-Sleep -Seconds 1 }
+        }
+        $name = 'Discord ' + $v.Short + '.lnk'
+        foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))) {
+            $lnk = Join-Path $dir $name
+            if (Test-Path $lnk) { Remove-Item $lnk -Force -ErrorAction SilentlyContinue }
+        }
+        Add-ELog ([string]::Format($sync.Lang.Removed, $v.Short))
+    }
+
+    try {
+        if (-not $sync.Root) { throw 'no root' }
+        $targets = @($sync.Variants | Where-Object { $sync.Slugs -contains $_.Slug })
+        $sync.Total = $targets.Count
+        if ($sync.Total -eq 0) { throw $sync.Lang.SelectOne }
+        foreach ($v in $targets) {
+            try {
+                if ($sync.Action -eq 'Install') { Install-One $v } else { Uninstall-One $v }
+            } catch {
+                $sync.Error = $_.Exception.Message
+                Add-ELog ([string]::Format($sync.Lang.ErrorVariant, $v.Short, $_.Exception.Message))
+            }
+            $sync.Progress = $sync.Progress + 1
+        }
+    } catch {
+        $sync.Error = $_.Exception.Message
+        Add-ELog ([string]::Format($sync.Lang.Error, $_.Exception.Message))
+    } finally {
+        $sync.Done = $true
+    }
+}
+
+function New-Clipboard {
+    param([string]$text)
+    try { Set-Clipboard -Value $text -ErrorAction SilentlyContinue } catch {}
+}
+
+function New-CardXaml($v) {
+    $slug = $v.Slug
+    $short = [System.Security.SecurityElement]::Escape($v.Short)
+    $tip = [System.Security.SecurityElement]::Escape($v.Sub)
+    return @"
+<CheckBox x:Name="chk_$slug" Tag="$slug" Style="{StaticResource CardCheck}" ToolTip="$tip" Margin="3,0">
+  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+    <Image x:Name="img_$slug" Width="40" Height="40" Margin="0,2,0,6" RenderOptions.BitmapScalingMode="HighQuality"/>
+    <TextBlock Text="$short" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    <TextBlock x:Name="st_$slug" Text="" FontSize="7.5" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+  </StackPanel>
+</CheckBox>
+"@
+}
+
+function Start-Gui {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName UIAutomationTypes, UIAutomationClient -ErrorAction SilentlyContinue
+    $cards = ''
+    foreach ($v in $Variants) { $cards += (New-CardXaml $v) }
+
+    $xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Discord Phoenix"
+        Width="1220" Height="700"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="True" ResizeMode="NoResize"
+        FontFamily="Segoe UI, Leelawadee UI, Tahoma, sans-serif">
+  <Window.Resources>
+    <SolidColorBrush x:Key="WindowBg" Color="#111214"/>
+    <SolidColorBrush x:Key="PanelBg" Color="#1E1F22"/>
+    <SolidColorBrush x:Key="CardBg" Color="#2B2D31"/>
+    <SolidColorBrush x:Key="CardBorder" Color="#383A40"/>
+    <SolidColorBrush x:Key="CardCheckedBg" Color="#292C44"/>
+    <SolidColorBrush x:Key="BadgeBorder" Color="#4E5058"/>
+    <SolidColorBrush x:Key="TextPrimary" Color="#F2F3F5"/>
+    <SolidColorBrush x:Key="TextMuted" Color="#949BA4"/>
+    <SolidColorBrush x:Key="LogBg" Color="#0B0C0E"/>
+    <SolidColorBrush x:Key="LogBorder" Color="#383A40"/>
+    <SolidColorBrush x:Key="LogFg" Color="#DBDEE1"/>
+    <SolidColorBrush x:Key="Accent" Color="#5865F2"/>
+    <SolidColorBrush x:Key="PbTrack" Color="#2B2D31"/>
+    <SolidColorBrush x:Key="Danger" Color="#DA373C"/>
+    <SolidColorBrush x:Key="Success" Color="#23A55A"/>
+
+    <Style x:Key="CardCheck" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="cardBd" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.5" CornerRadius="10" Padding="6,8">
+              <Grid>
+                <Border x:Name="chkBadge" Width="16" Height="16" CornerRadius="4" BorderThickness="1.5" BorderBrush="{DynamicResource BadgeBorder}" Background="Transparent" HorizontalAlignment="Right" VerticalAlignment="Top">
+                  <Path x:Name="checkMark" Data="M3,7.5 L6.5,11 L12,4" Stroke="#FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,4,0,0"/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="cardBd" Property="BorderBrush" Value="#5865F2"/>
+                <Setter TargetName="cardBd" Property="Background" Value="#35373C"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="cardBd" Property="BorderBrush" Value="#5865F2"/>
+                <Setter TargetName="cardBd" Property="Background" Value="{DynamicResource CardCheckedBg}"/>
+                <Setter TargetName="chkBadge" Property="Background" Value="#5865F2"/>
+                <Setter TargetName="chkBadge" Property="BorderBrush" Value="#5865F2"/>
+                <Setter TargetName="checkMark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="cardBd" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="BtnBase" TargetType="Button">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Height" Value="38"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.85"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="bd" Property="Opacity" Value="0.7"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bd" Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="BtnPrimary" TargetType="Button" BasedOn="{StaticResource BtnBase}">
+      <Setter Property="Background" Value="#5865F2"/><Setter Property="BorderBrush" Value="#4752C4"/>
+    </Style>
+    <Style x:Key="BtnDanger" TargetType="Button" BasedOn="{StaticResource BtnBase}">
+      <Setter Property="Background" Value="#DA373C"/><Setter Property="BorderBrush" Value="#BA2F33"/>
+    </Style>
+    <Style x:Key="BtnGhost" TargetType="Button" BasedOn="{StaticResource BtnBase}">
+      <Setter Property="Background" Value="#2B2D31"/><Setter Property="BorderBrush" Value="#383A40"/>
+    </Style>
+    <Style x:Key="BtnWin" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#949BA4"/>
+      <Setter Property="Padding" Value="6,0"/><Setter Property="Height" Value="26"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="Background" Value="#35373C"/><Setter Property="Foreground" Value="#FFFFFF"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Border Name="MainBorder" Background="{DynamicResource WindowBg}" BorderBrush="#313338" BorderThickness="1" CornerRadius="18">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="44"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+
+      <Border Grid.Row="0" Name="TitleBar" Background="#18191C" CornerRadius="18,18,0,0">
+        <Grid Margin="16,0,10,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Name="txtTitle" Text="Discord Phoenix" Foreground="#F2F3F5" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Name="btnTheme" Style="{StaticResource BtnWin}" Margin="0,0,4,0" Width="30" Content="T"/>
+            <Button Name="btnLang" Style="{StaticResource BtnWin}" Content="TH" Margin="0,0,4,0"/>
+            <Button Name="btnMin" Style="{StaticResource BtnWin}" Content="-" Margin="0,0,2,0" Width="28"/>
+            <Button Name="btnClose" Style="{StaticResource BtnWin}" Content="X" Width="28"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Grid Grid.Row="1" Margin="22,16,22,6">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Image Name="imgLogo" Width="46" Height="46" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
+        <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+          <TextBlock Name="lblTitle" Text="Discord Phoenix — 12 Variants" Foreground="{DynamicResource TextPrimary}" FontSize="19" FontWeight="Bold"/>
+          <TextBlock Name="lblSubtitle" Text="" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,3,0,0"/>
+        </StackPanel>
+      </Grid>
+
+      <Border Grid.Row="2" Margin="22,4,22,10">
+        <UniformGrid Rows="1" Columns="12">
+__CARDS__
+        </UniformGrid>
+      </Border>
+
+      <Grid Grid.Row="3" Margin="22,0,22,8">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Name="lblRoot" Text="Install folder" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBox Name="txtRoot" Grid.Column="1" Height="30" Background="{DynamicResource CardBg}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" Padding="8,4" FontSize="11" VerticalContentAlignment="Center"/>
+        <Button Name="btnBrowse" Grid.Column="2" Style="{StaticResource BtnGhost}" Content="..." Width="70" Height="30" Margin="8,0,0,0"/>
+      </Grid>
+
+      <Grid Grid.Row="4" Margin="22,0,22,8">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal">
+          <Button Name="btnInstall" Style="{StaticResource BtnPrimary}" Content="Install" Width="180"/>
+          <Button Name="btnUninstall" Style="{StaticResource BtnDanger}" Content="Uninstall" Width="150" Margin="8,0,0,0"/>
+          <Button Name="btnOpen" Style="{StaticResource BtnGhost}" Content="Open folder" Width="120" Margin="8,0,0,0"/>
+        </StackPanel>
+        <TextBlock Name="lblStatus" Grid.Column="1" Text="" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0"/>
+      </Grid>
+
+      <StackPanel Grid.Row="5" Margin="22,0,22,8">
+        <ProgressBar Name="pb" Height="5" Background="{DynamicResource PbTrack}" Foreground="{DynamicResource Accent}" BorderThickness="0" Value="0" Maximum="100"/>
+        <TextBlock Name="lblDisk" Text="" Foreground="{DynamicResource TextMuted}" FontSize="10" Margin="0,4,0,0"/>
+      </StackPanel>
+
+      <Border Grid.Row="6" Name="BorderLog" Background="{DynamicResource LogBg}" BorderBrush="{DynamicResource LogBorder}" BorderThickness="1" CornerRadius="10" Margin="22,0,22,18">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <TextBlock Name="lblLog" Text="Log" Foreground="{DynamicResource TextMuted}" FontSize="11" FontWeight="SemiBold" Margin="12,8,0,4"/>
+          <TextBox Name="txtLog" Grid.Row="1" IsReadOnly="True" Background="Transparent" Foreground="{DynamicResource LogFg}" BorderThickness="0" FontFamily="Consolas, monospace" FontSize="11" Padding="12,0,12,8" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" TextWrapping="Wrap"/>
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</Window>
+'@
+
+    $xaml = $xaml.Replace('__CARDS__', $cards)
+    $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
+    $window = [System.Windows.Markup.XamlReader]::Load($reader)
+
+    $MainBorder = $window.FindName('MainBorder')
+    $TitleBar = $window.FindName('TitleBar')
+    $txtTitle = $window.FindName('txtTitle')
+    $btnTheme = $window.FindName('btnTheme')
+    $btnLang = $window.FindName('btnLang')
+    $btnMin = $window.FindName('btnMin')
+    $btnClose = $window.FindName('btnClose')
+    $imgLogo = $window.FindName('imgLogo')
+    $lblTitle = $window.FindName('lblTitle')
+    $lblSubtitle = $window.FindName('lblSubtitle')
+    $lblRoot = $window.FindName('lblRoot')
+    $txtRoot = $window.FindName('txtRoot')
+    $btnBrowse = $window.FindName('btnBrowse')
+    $btnInstall = $window.FindName('btnInstall')
+    $btnUninstall = $window.FindName('btnUninstall')
+    $btnOpen = $window.FindName('btnOpen')
+    $lblStatus = $window.FindName('lblStatus')
+    $pb = $window.FindName('pb')
+    $lblDisk = $window.FindName('lblDisk')
+    $lblLog = $window.FindName('lblLog')
+    $BorderLog = $window.FindName('BorderLog')
+    $txtLog = $window.FindName('txtLog')
+
+    $CurrentLang = 'TH'
+    $CurrentTheme = 'Dark'
+    $script:Running = $false
+    $script:Sync = $null
+    $script:Ps = $null
+    $script:Rs = $null
+    $script:Handle = $null
+    $script:Timer = $null
+
+    $BrushConverter = New-Object System.Windows.Media.BrushConverter
+    function Get-Brush($hex) { return $BrushConverter.ConvertFromString($hex) }
+
+    function Get-IconBmp([string]$slug) {
+        $b64 = $IconB64[$slug]
+        if (-not $b64) { return $null }
+        try {
+            $bytes = [Convert]::FromBase64String($b64)
+            $ms = New-Object System.IO.MemoryStream(,$bytes)
+            $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+            $bmp.BeginInit(); $bmp.StreamSource = $ms; $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad; $bmp.EndInit(); $bmp.Freeze()
+            return $bmp
+        } catch { return $null }
+    }
+
+    $cardMap = @{}
+    foreach ($v in $Variants) {
+        $chk = $window.FindName('chk_' + $v.Slug)
+        $img = $window.FindName('img_' + $v.Slug)
+        $st = $window.FindName('st_' + $v.Slug)
+        $cardMap[$v.Slug] = @{ Check = $chk; Status = $st; Variant = $v }
+        $bmp = Get-IconBmp $v.Slug
+        if ($bmp) { $img.Source = $bmp }
+        try { [System.Windows.Automation.AutomationProperties]::SetName($chk, $v.Short) } catch {}
+        $chk.Add_Click({
+            param($sender, $e)
+            $slug = $sender.Tag
+            $vv = $Variants | Where-Object { $_.Slug -eq $slug } | Select-Object -First 1
+            if ($vv -and $vv.Main -and (-not $sender.IsChecked)) { $sender.IsChecked = $true }
+        })
+    }
+
+    $imgLogo.Source = Get-IconBmp 'phoenix'
+    $txtRoot.Text = if ($Root) { $Root } else { Get-DefaultRoot }
+    $cardMap['phoenix'].Check.IsChecked = $true
+
+    function Update-Status {
+        $L = $Lang[$CurrentLang]
+        foreach ($slug in $cardMap.Keys) {
+            $c = $cardMap[$slug]
+            $v = $c.Variant
+            if ($v.Main) {
+                $c.Status.Text = $L.Main
+                $c.Status.Foreground = Get-Brush '#23A55A'
+            } else {
+                $installed = Test-Path (Join-Path (Join-Path $txtRoot.Text $v.Slug) 'launcher.cmd')
+                if ($installed) { $c.Status.Text = $L.Installed; $c.Status.Foreground = Get-Brush '#23A55A' }
+                else { $c.Status.Text = $L.NotInstalled; $c.Status.Foreground = Get-Brush '#949BA4' }
+            }
+        }
+        Update-Disk
+    }
+
+    function Update-Disk {
+        $L = $Lang[$CurrentLang]
+        $n = 0
+        foreach ($slug in $cardMap.Keys) {
+            $c = $cardMap[$slug]
+            if ($c.Check.IsChecked -and -not $c.Variant.Main) { $n++ }
+        }
+        $gb = [math]::Round($n * 0.65, 1)
+        $lblDisk.Text = [string]::Format($L.Disk, $gb)
+    }
+
+    function Update-Theme {
+        $dark = ($CurrentTheme -eq 'Dark')
+        $pairs = @{
+            WindowBg = $(if ($dark) {'#111214'} else {'#F5F6F8'})
+            PanelBg = $(if ($dark) {'#1E1F22'} else {'#FFFFFF'})
+            CardBg = $(if ($dark) {'#2B2D31'} else {'#FFFFFF'})
+            CardBorder = $(if ($dark) {'#383A40'} else {'#D1D4D7'})
+            CardCheckedBg = $(if ($dark) {'#292C44'} else {'#E0E3FA'})
+            BadgeBorder = $(if ($dark) {'#4E5058'} else {'#949BA4'})
+            TextPrimary = $(if ($dark) {'#F2F3F5'} else {'#2E3338'})
+            TextMuted = $(if ($dark) {'#949BA4'} else {'#5C6067'})
+            LogBg = $(if ($dark) {'#0B0C0E'} else {'#F8F9FA'})
+            LogBorder = $(if ($dark) {'#383A40'} else {'#D1D4D7'})
+            LogFg = $(if ($dark) {'#DBDEE1'} else {'#2E3338'})
+            PbTrack = $(if ($dark) {'#2B2D31'} else {'#E3E5E8'})
+        }
+        foreach ($k in $pairs.Keys) { $window.Resources[$k] = Get-Brush $pairs[$k] }
+        $MainBorder.Background = Get-Brush $pairs.WindowBg
+        $TitleBar.Background = Get-Brush $(if ($dark) {'#18191C'} else {'#F2F3F5'})
+        $txtTitle.Foreground = Get-Brush $pairs.TextPrimary
+        $btnTheme.Foreground = Get-Brush $pairs.TextMuted
+        $btnLang.Foreground = Get-Brush $pairs.TextMuted
+        $btnMin.Foreground = Get-Brush $pairs.TextMuted
+        $btnClose.Foreground = Get-Brush $pairs.TextMuted
+        $lblRoot.Foreground = Get-Brush $pairs.TextMuted
+        $lblLog.Foreground = Get-Brush $pairs.TextMuted
+        $lblStatus.Foreground = Get-Brush $pairs.TextMuted
+        $lblDisk.Foreground = Get-Brush $pairs.TextMuted
+        $txtRoot.Background = Get-Brush $pairs.CardBg
+        $txtRoot.Foreground = Get-Brush $pairs.TextPrimary
+        $txtRoot.BorderBrush = Get-Brush $pairs.CardBorder
+        $BorderLog.Background = Get-Brush $pairs.LogBg
+        $BorderLog.BorderBrush = Get-Brush $pairs.LogBorder
+        $txtLog.Foreground = Get-Brush $pairs.LogFg
+    }
+
+    function Update-Language {
+        $L = $Lang[$CurrentLang]
+        $lblTitle.Text = $L.Title
+        $lblSubtitle.Text = $L.Subtitle
+        $lblRoot.Text = $L.Root
+        $btnInstall.Content = $L.Install
+        $btnUninstall.Content = $L.Uninstall
+        $btnOpen.Content = $L.Open
+        $lblLog.Text = $L.Log
+        $btnLang.Content = $L.LangBtn
+        $btnBrowse.Content = '...'
+        if (-not $script:Running) { $lblStatus.Text = $L.Ready }
+        $btnTheme.ToolTip = if ($CurrentTheme -eq 'Dark') { $L.ThemeDark } else { $L.ThemeLight }
+        Update-Status
+    }
+
+    function Get-Selection {
+        $out = @()
+        foreach ($slug in $cardMap.Keys) {
+            if ($cardMap[$slug].Check.IsChecked) { $out += $slug }
+        }
+        return $out
+    }
+
+    function Set-UiEnabled([bool]$en) {
+        foreach ($slug in $cardMap.Keys) { $cardMap[$slug].Check.IsEnabled = $en }
+        $btnInstall.IsEnabled = $en
+        $btnUninstall.IsEnabled = $en
+        $btnBrowse.IsEnabled = $en
+        $btnOpen.IsEnabled = $en
+        $btnTheme.IsEnabled = $en
+        $btnLang.IsEnabled = $en
+    }
+
+    function Start-Engine([string]$action) {
+        if ($script:Running) { return }
+        $L = $Lang[$CurrentLang]
+        $sel = @(Get-Selection)
+        if ($sel.Count -eq 0) {
+            $lblStatus.Text = $L.SelectOne
+            $lblStatus.Foreground = Get-Brush '#F23F43'
+            return
+        }
+        if (-not (Test-Path $txtRoot.Text)) {
+            try { $null = New-Item -ItemType Directory -Path $txtRoot.Text -Force } catch {
+                $lblStatus.Text = [string]::Format($L.Error, $_.Exception.Message); return
+            }
+        }
+        if ($action -eq 'Uninstall' -and -not $sel.Where({$_ -ne 'phoenix'})) {
+            $lblStatus.Text = $L.SelectOne; return
+        }
+        $script:Running = $true
+        Set-UiEnabled $false
+        $pb.Value = 0
+        $lblStatus.Text = $L.Working
+        $lblStatus.Foreground = Get-Brush '#949BA4'
+        $txtLog.AppendText("[$([DateTime]::Now.ToString('HH:mm:ss'))] $($L.Working)`r`n")
+
+        $sync = [hashtable]::Synchronized(@{
+            Root = $txtRoot.Text
+            Action = $action
+            Slugs = $sel
+            Variants = $Variants
+            Lang = $L
+            Logs = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+            Done = $false
+            Error = $null
+            Progress = 0
+            Total = 0
+            PatcherCs = $PatcherCs
+        })
+        $script:Sync = $sync
+
+        $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+        $script:Rs = [runspacefactory]::CreateRunspace($iss)
+        $script:Rs.ApartmentState = [System.Threading.ApartmentState]::MTA
+        $script:Rs.Open()
+        $script:Ps = [PowerShell]::Create()
+        $script:Ps.Runspace = $script:Rs
+        $null = $script:Ps.AddScript($EngineBlock.ToString()).AddParameter('sync', $sync)
+        $script:Handle = $script:Ps.BeginInvoke()
+
+        $script:Timer.Start()
+    }
+
+    $script:Timer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:Timer.Interval = [TimeSpan]::FromMilliseconds(120)
+    $script:Timer.Add_Tick({
+        if (-not $script:Sync) { return }
+        while ($script:Sync.Logs.Count -gt 0) {
+            $entry = $script:Sync.Logs[0]
+            $script:Sync.Logs.RemoveAt(0)
+            $txtLog.AppendText($entry + "`r`n")
+            $txtLog.ScrollToEnd()
+        }
+        if ($script:Sync.Total -gt 0) {
+            $pb.Value = [math]::Min(100, ($script:Sync.Progress / $script:Sync.Total) * 100)
+        }
+        if ($script:Sync.Done -or $script:Handle.IsCompleted) {
+            while ($script:Sync.Logs.Count -gt 0) {
+                $entry = $script:Sync.Logs[0]
+                $script:Sync.Logs.RemoveAt(0)
+                $txtLog.AppendText($entry + "`r`n")
+            }
+            $script:Timer.Stop()
+            $pb.Value = 100
+            $L = $Lang[$CurrentLang]
+            if ($script:Sync.Error) {
+                $lblStatus.Text = [string]::Format($L.Error, $script:Sync.Error)
+                $lblStatus.Foreground = Get-Brush '#F23F43'
+            } else {
+                $lblStatus.Text = if ($script:Sync.Action -eq 'Install') { $L.InstallDone } else { $L.UninstallDone }
+                $lblStatus.Foreground = Get-Brush '#23A55A'
+            }
+            $script:Running = $false
+            Set-UiEnabled $true
+            $script:Sync = $null
+            try { $script:Ps.EndInvoke($script:Handle); $script:Ps.Dispose(); $script:Rs.Close(); $script:Rs.Dispose() } catch {}
+            Update-Status
+        }
+    })
+
+    $TitleBar.Add_MouseLeftButtonDown({ $window.DragMove() })
+    $btnMin.Add_Click({ $window.WindowState = 'Minimized' })
+    $btnClose.Add_Click({ $window.Close() })
+    $window.Add_Closed({
+        if ($Host.Name -notlike '*ISE*' -and $Host.Name -notlike '*Visual Studio*') {
+            [System.Environment]::Exit(0)
+        }
+    })
+    $btnTheme.Add_Click({ if ($CurrentTheme -eq 'Dark') { $CurrentTheme = 'Light' } else { $CurrentTheme = 'Dark' }; Update-Theme })
+    $btnLang.Add_Click({ if ($CurrentLang -eq 'TH') { $CurrentLang = 'EN' } else { $CurrentLang = 'TH' }; Update-Language })
+    $btnInstall.Add_Click({ Start-Engine 'Install' })
+    $btnUninstall.Add_Click({
+        $L = $Lang[$CurrentLang]
+        $sel = @(Get-Selection | Where-Object { $_ -ne 'phoenix' })
+        if ($sel.Count -eq 0) { $lblStatus.Text = $L.SelectOne; return }
+        $ans = [System.Windows.MessageBox]::Show($L.ConfirmUninstall, $L.WindowTitle, 'YesNo', 'Question')
+        if ($ans -eq 'Yes') { Start-Engine 'Uninstall' }
+    })
+    $btnOpen.Add_Click({
+        $p = $txtRoot.Text
+        if (Test-Path $p) { Start-Process explorer.exe $p } else { $lblStatus.Text = $p }
+    })
+    $btnBrowse.Add_Click({
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dlg.Description = $Lang[$CurrentLang].BrowseTitle
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            $txtRoot.Text = $dlg.SelectedPath
+            Update-Status
+        }
+    })
+    $txtRoot.Add_TextChanged({ Update-Status })
+    foreach ($slug in $cardMap.Keys) { $cardMap[$slug].Check.Add_Click({ Update-Disk }) }
+
+    Update-Theme
+    Update-Language
+    $window.Add_Loaded({
+        $window.WindowState = 'Normal'
+        $window.Topmost = $true
+        $window.Activate()
+        $window.Focus()
+    })
+    [void]$window.ShowDialog()
+}
+
+if ($Install -or $Uninstall -or $NoGui) {
+    if (-not $Root) { $Root = Get-DefaultRoot }
+    $action = if ($Uninstall) { 'Uninstall' } else { 'Install' }
+    $slugs = @()
+    if ($Uninstall) { $slugs = @($Uninstall) } else { $slugs = @($Install) }
+    $slugs = @($slugs | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+    if ($slugs.Count -eq 0) {
+        Write-Host 'Usage: -Install slug[,slug] | -Uninstall slug[,slug] [-Root path] [-NoGui]'
+        exit 1
+    }
+    $sync = [hashtable]::Synchronized(@{
+        Root = $Root
+        Action = $action
+        Slugs = $slugs
+        Variants = $Variants
+        Lang = $Lang['TH']
+        Logs = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        Done = $false
+        Error = $null
+        Progress = 0
+        Total = 0
+        PatcherCs = $PatcherCs
+    })
+    & $EngineBlock $sync
+    while ($sync.Logs.Count -gt 0) {
+        Write-Host $sync.Logs[0]
+        $sync.Logs.RemoveAt(0)
+    }
+    if ($sync.Error) { exit 1 } else { exit 0 }
+}
+
+if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
+    $t = New-Object System.Threading.Thread([System.Threading.ThreadStart]{ Start-Gui })
+    $t.SetApartmentState([System.Threading.ApartmentState]::STA)
+    $t.Start()
+    $t.Join()
+} else {
+    [void](Start-Gui)
+}

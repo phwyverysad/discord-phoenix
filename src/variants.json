@@ -1,0 +1,110 @@
+[
+  {
+    "slug": "phoenix",
+    "short": "Phoenix",
+    "name": "Discord Phoenix",
+    "sub": "ตัวหลักสายพลัง / เกิดใหม่พร้อมฟีเจอร์จัดเต็ม",
+    "hex": "FF7A00",
+    "main": true,
+    "id": null
+  },
+  {
+    "slug": "titan",
+    "short": "Titan",
+    "name": "Discord Titan",
+    "sub": "ตัวใหญ่ รองรับงานหนักและเซิร์ฟเวอร์เยอะ",
+    "hex": "FF0000",
+    "main": false,
+    "id": "com.discord.phoenix002"
+  },
+  {
+    "slug": "hydra",
+    "short": "Hydra",
+    "name": "Discord Hydra",
+    "sub": "แยกหลายหัว รันหลายโปรไฟล์หรือบอทพร้อมกัน",
+    "hex": "800000",
+    "main": false,
+    "id": "com.discord.phoenix003"
+  },
+  {
+    "slug": "valkyrie",
+    "short": "Valkyrie",
+    "name": "Discord Valkyrie",
+    "sub": "รันเร็ว คล่องตัว ตอบสนองไว",
+    "hex": "FFFF00",
+    "main": false,
+    "id": "com.discord.phoenix004"
+  },
+  {
+    "slug": "atlas",
+    "short": "Atlas",
+    "name": "Discord Atlas",
+    "sub": "ศูนย์กลางรวมทุกบัญชีและข้อมูล",
+    "hex": "0000FF",
+    "main": false,
+    "id": "com.discord.phoenix005"
+  },
+  {
+    "slug": "griffin",
+    "short": "Griffin",
+    "name": "Discord Griffin",
+    "sub": "ผสมผสานฟีเจอร์ทำงานและเล่นเกม",
+    "hex": "808000",
+    "main": false,
+    "id": "com.discord.phoenix006"
+  },
+  {
+    "slug": "orion",
+    "short": "Orion",
+    "name": "Discord Orion",
+    "sub": "สอดส่อง เน้นมอนิเตอร์เซิร์ฟเวอร์",
+    "hex": "000080",
+    "main": false,
+    "id": "com.discord.phoenix007"
+  },
+  {
+    "slug": "kraken",
+    "short": "Kraken",
+    "name": "Discord Kraken",
+    "sub": "จัดการเบื้องหลังและไฟล์ขนาดใหญ่",
+    "hex": "008080",
+    "main": false,
+    "id": "com.discord.phoenix008"
+  },
+  {
+    "slug": "genesis",
+    "short": "Genesis",
+    "name": "Discord Genesis",
+    "sub": "เริ่มต้น บิลด์ทดลองโครงสร้างใหม่",
+    "hex": "00FF00",
+    "main": false,
+    "id": "com.discord.phoenix009"
+  },
+  {
+    "slug": "cerberus",
+    "short": "Cerberus",
+    "name": "Discord Cerberus",
+    "sub": "เฝ้าระวังและป้องกัน เน้นความปลอดภัย",
+    "hex": "008000",
+    "main": false,
+    "id": "com.discord.phoenix010"
+  },
+  {
+    "slug": "helios",
+    "short": "Helios",
+    "name": "Discord Helios",
+    "sub": "สว่าง คมชัด อ่านง่าย",
+    "hex": "00FFFF",
+    "main": false,
+    "id": "com.discord.phoenix011"
+  },
+  {
+    "slug": "chronos",
+    "short": "Chronos",
+    "name": "Discord Chronos",
+    "sub": "ควบคุมเวลา ตั้งเวลาแจ้งเตือนและรันอัตโนมัติ",
+    "hex": "800080",
+    "main": false,
+    "id": "com.discord.phoenix012"
+  }
+]
