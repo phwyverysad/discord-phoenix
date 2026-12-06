@@ -1,0 +1,19 @@
+# build / runtime artifacts
+*.exe
+*.dll
+*.zip
+*.7z
+*.log
+__pycache__/
+*.pyc
+
+# local installs and test output
+installs/
+test-output/
+*.lnk
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
