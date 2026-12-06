@@ -147,7 +147,7 @@ $EngineBlock = {
 set "LOCALAPPDATA=%~dp0Local"
 set "APPDATA=%~dp0Roaming"
 set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
-start "" "%~dp0Local\Sunbird\sunbird.exe"
+start "" "%~sdp0Local\Sunbird\sunbird.exe"
 exit /b 0
 '@
         Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $cmd -Encoding ASCII
@@ -169,14 +169,18 @@ exit /b 0
             return
         }
         Add-ELog ([string]::Format($sync.Lang.Uninstalling, $v.Short))
-        Get-CimInstance Win32_Process -Filter "Name='Discord.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine -like ('*' + $vroot + '*') } |
+        $rootLeaf = Split-Path $sync.Root -Leaf
+        $mark = '\' + $rootLeaf + '\' + $v.Slug + '\'
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -and $_.CommandLine -like ('*' + $mark + '*') } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        Start-Sleep -Seconds 2
-        for ($i = 0; $i -lt 6; $i++) {
-            try { Remove-Item $vroot -Recurse -Force -ErrorAction Stop; break }
+        Start-Sleep -Seconds 3
+        $removed = $false
+        for ($i = 0; $i -lt 8; $i++) {
+            try { Remove-Item -LiteralPath $vroot -Recurse -Force -ErrorAction Stop; $removed = $true; break }
             catch { Start-Sleep -Seconds 1 }
         }
+        if (-not $removed) { throw ("cannot remove " + $vroot) }
         $name = 'Discord ' + $v.Short + '.lnk'
         foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))) {
             $lnk = Join-Path $dir $name
