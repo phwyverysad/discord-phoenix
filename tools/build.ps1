@@ -64,6 +64,16 @@ if (-not (Test-Path -LiteralPath $launcherExe) -or ((Get-Item -LiteralPath $laun
     if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
 }
 $launcherB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($launcherExe))
+$baseIconsPath = Join-Path $root 'src\base-icons.bin'
+$baseIconsB64 = ''
+if (Test-Path -LiteralPath $baseIconsPath) {
+    $baseIconsB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($baseIconsPath))
+}
+$baseCrashPath = Join-Path $root 'src\base-crash-icons.bin'
+$baseCrashB64 = ''
+if (Test-Path -LiteralPath $baseCrashPath) {
+    $baseCrashB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($baseCrashPath))
+}
 
 $out = $tpl
 $out = $out.Replace('__VARIANTS_PS__', $vtext)
@@ -71,6 +81,8 @@ $out = $out.Replace('__LANG_PS__', $ltext)
 $out = $out.Replace('__ICONS_PS__', $itext)
 $out = $out.Replace('__PATCHER_CS__', $cs)
 $out = $out.Replace('__LAUNCHER_B64__', $launcherB64)
+$out = $out.Replace('__BASEICONS_B64__', $baseIconsB64)
+$out = $out.Replace('__BASECRASH_B64__', $baseCrashB64)
 $out = $out.Replace([char]0x2014, '-')
 
 $dest = Join-Path $root 'install.ps1'

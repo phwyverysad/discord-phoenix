@@ -118,6 +118,8 @@ $EngineBlock = {
     param($sync)
 
     $LauncherExeB64 = '__LAUNCHER_B64__'
+    $BaseIconsB64 = '__BASEICONS_B64__'
+    $BaseCrashB64 = '__BASECRASH_B64__'
 
     $LauncherCmd = @'
 @echo off
@@ -573,6 +575,19 @@ exit /b 0
     function Ensure-Base {
         if ($sync.BaseChecked) { return }
         $sync.BaseChecked = $true
+        $baseline = Join-Path $env:LOCALAPPDATA 'phwyverysad\base-icons.bin'
+        if ($BaseIconsB64) {
+            try {
+                $null = New-Item -ItemType Directory -Path (Split-Path -Parent $baseline) -Force
+                [IO.File]::WriteAllBytes($baseline, [Convert]::FromBase64String($BaseIconsB64))
+            } catch {}
+        }
+        $crashBaseline = Join-Path $env:LOCALAPPDATA 'phwyverysad\base-crash-icons.bin'
+        if ($BaseCrashB64) {
+            try {
+                [IO.File]::WriteAllBytes($crashBaseline, [Convert]::FromBase64String($BaseCrashB64))
+            } catch {}
+        }
         $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
         if (Test-Path (Join-Path $baseApp 'Discord.exe')) {
             Set-BaseReadyAumid
@@ -598,8 +613,13 @@ exit /b 0
                 $srcApp = Join-Path $src.FullName 'Local\DiscordPhoenix\app'
                 $null = New-Item -ItemType Directory -Path $baseApp -Force
                 Copy-Tree $srcApp $baseApp
+                try { $null = [PhoenixPatcher]::ImportIcons((Join-Path $baseApp 'Discord.exe'), $baseline) } catch {}
+                $baseCrash = Join-Path $baseApp 'Discord Phoenix Crash Handler.exe'
+                if (Test-Path -LiteralPath $baseCrash) {
+                    try { $null = [PhoenixPatcher]::ImportIcons($baseCrash, $crashBaseline) } catch {}
+                }
                 if ($v) {
-                    try { $null = [PhoenixPatcher]::Patch((Join-Path $baseApp 'Discord.exe'), $v.Hex, 'com.discord.libdiscord', $v.Id) } catch {}
+                    try { $null = [PhoenixPatcher]::Patch((Join-Path $baseApp 'Discord.exe'), $null, 'com.discord.libdiscord', $v.Id) } catch {}
                 }
                 if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) { throw $sync.Lang.NoBase }
                 Set-BaseReadyAumid
@@ -793,6 +813,84 @@ exit /b 0
         Add-ELog ([string]::Format($sync.Lang.Removed, $v.Short))
     }
 
+    function Uninstall-Batch($list) {
+        $rootLeaf = Split-Path $sync.Root -Leaf
+        $marks = @($list | ForEach-Object { '' + $rootLeaf + '' + $_.Slug + '' })
+        try {
+            $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+                $cl = $_.CommandLine
+                $ex = $_.ExecutablePath
+                $hit = $false
+                foreach ($m in $marks) {
+                    if (($cl -and $cl -like ('*' + $m + '*')) -or ($ex -and $ex -like ('*' + $m + '*'))) { $hit = $true; break }
+                }
+                $hit
+            }
+            foreach ($proc in $procs) { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue }
+        } catch {}
+        Start-Sleep -Seconds 1
+
+        $jobs = @()
+        $pool = $null
+        try {
+            $max = [Math]::Max(1, [Math]::Min(8, $list.Count))
+            $pool = [runspacefactory]::CreateRunspacePool(1, $max)
+            $pool.Open()
+            foreach ($v in $list) {
+                $vroot = Get-VRoot $v.Slug
+                if (-not (Test-Path -LiteralPath $vroot)) { continue }
+                Add-ELog ([string]::Format($sync.Lang.Uninstalling, $v.Short))
+                $ps = [powershell]::Create()
+                $ps.RunspacePool = $pool
+                [void]$ps.AddScript({
+                    param($path)
+                    if (-not (Test-Path -LiteralPath $path)) { return }
+                    $empty = Join-Path $env:TEMP ('phoenix-empty-' + [guid]::NewGuid().ToString('N'))
+                    $null = New-Item -ItemType Directory -Path $empty -Force
+                    try {
+                        $rc = Get-Command robocopy.exe -ErrorAction SilentlyContinue
+                        if ($rc) { & $rc.Source $empty $path /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null }
+                    } catch {}
+                    Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue
+                    for ($i = 0; $i -lt 12; $i++) {
+                        if (-not (Test-Path -LiteralPath $path)) { break }
+                        Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+                        Start-Sleep -Milliseconds 200
+                    }
+                }).AddArgument($vroot)
+                $jobs += [pscustomobject]@{ PowerShell = $ps; Handle = $ps.BeginInvoke(); Variant = $v; Root = $vroot }
+            }
+            foreach ($job in $jobs) {
+                try { $job.PowerShell.EndInvoke($job.Handle) } catch {}
+                $job.PowerShell.Dispose()
+                $v = $job.Variant
+                if (Test-Path -LiteralPath $job.Root) {
+                    $sync.Error = 'cannot remove ' + $job.Root
+                    Add-ELog ([string]::Format($sync.Lang.ErrorVariant, $v.Short, ('cannot remove ' + $job.Root)))
+                } else {
+                    $name = Get-ShortcutName $v
+                    foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))) {
+                        $lnk = Join-Path $dir $name
+                        if (Test-Path $lnk) { Remove-Item $lnk -Force -ErrorAction SilentlyContinue }
+                    }
+                    $launchDir = Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers'
+                    Remove-Item -LiteralPath (Join-Path $launchDir ($v.Slug + '.vbs')) -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath (Join-Path $launchDir ($v.Slug + '.ini')) -Force -ErrorAction SilentlyContinue
+                    Add-ELog ([string]::Format($sync.Lang.Removed, $v.Short))
+                }
+                $sync.Progress = $sync.Progress + 1
+                try {
+                    $elapsed = ((Get-Date) - $sync.BatchStart).TotalSeconds
+                    $eta = 0
+                    if ($sync.Progress -gt 0) { $eta = [Math]::Round(($elapsed / $sync.Progress) * ($sync.Total - $sync.Progress)) }
+                    Add-ELog ([string]::Format('Progress {0}/{1} - remaining ~{2}s', $sync.Progress, $sync.Total, $eta))
+                } catch {}
+            }
+        } finally {
+            if ($pool) { try { $pool.Close(); $pool.Dispose() } catch {} }
+        }
+    }
+
     try {
         if (-not $sync.Root) { throw 'no root' }
         if ($sync.Action -eq 'RemoveBase') {
@@ -822,6 +920,10 @@ exit /b 0
         $sync.Total = $targets.Count
         $sync.BatchStart = Get-Date
         if ($sync.Total -eq 0) { throw $sync.Lang.SelectOne }
+        if ($sync.Action -eq 'Uninstall' -and $sync.Total -gt 1) {
+            Uninstall-Batch $targets
+            return
+        }
         foreach ($v in $targets) {
             try {
                 if ($sync.Action -eq 'Install') { Install-One $v } else { Uninstall-One $v }

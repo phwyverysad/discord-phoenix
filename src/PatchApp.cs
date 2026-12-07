@@ -17,6 +17,7 @@ public static class PhoenixPatcher
     private class Entry
     {
         public uint Id;
+        public uint Type;
         public int LeafOff;
         public int DataOff;
         public int Size;
@@ -176,6 +177,103 @@ public static class PhoenixPatcher
         return string.Format("icons={0} skipped={1}", patchedIcons, skipped);
     }
 
+    public static string ExportIcons(string path, string outFile)
+    {
+        byte[] data = File.ReadAllBytes(path);
+        List<Section> secs = ParseSections(data);
+        List<Entry> entries = CollectIconEntries(data, secs);
+        int groups = 0;
+        int icons = 0;
+        using (FileStream fs = File.Create(outFile))
+        using (BinaryWriter bw = new BinaryWriter(fs))
+        {
+            bw.Write(Encoding.ASCII.GetBytes("PXIC1"));
+            List<Entry> groupEntries = new List<Entry>();
+            foreach (Entry e in entries) if (e.Type == 14) groupEntries.Add(e);
+            bw.Write(groupEntries.Count);
+            foreach (Entry e in groupEntries)
+            {
+                bw.Write(e.Id);
+                bw.Write(e.DataOff);
+                bw.Write(e.Size);
+                bw.Write(data, e.DataOff, e.Size);
+                groups++;
+            }
+            List<Entry> iconEntries = new List<Entry>();
+            foreach (Entry e in entries) if (e.Type == 3) iconEntries.Add(e);
+            bw.Write(iconEntries.Count);
+            foreach (Entry e in iconEntries)
+            {
+                bw.Write(e.Id);
+                bw.Write(e.DataOff);
+                bw.Write(e.Size);
+                bw.Write(data, e.DataOff, e.Size);
+                icons++;
+            }
+        }
+        return string.Format("groups={0} icons={1}", groups, icons);
+    }
+
+    public static string ImportIcons(string path, string inFile)
+    {
+        if (!File.Exists(inFile)) return "no baseline";
+        byte[] data = File.ReadAllBytes(path);
+        List<Section> secs = ParseSections(data);
+        List<Entry> entries = CollectIconEntries(data, secs);
+        int restored = 0;
+        int skipped = 0;
+        using (FileStream fs = File.OpenRead(inFile))
+        using (BinaryReader br = new BinaryReader(fs))
+        {
+            string magic = Encoding.ASCII.GetString(br.ReadBytes(5));
+            if (magic != "PXIC1") return "bad baseline";
+            int groupCount = br.ReadInt32();
+            for (int i = 0; i < groupCount; i++) RestoreEntry(data, entries, br, 14, ref restored, ref skipped);
+            int iconCount = br.ReadInt32();
+            for (int i = 0; i < iconCount; i++) RestoreEntry(data, entries, br, 3, ref restored, ref skipped);
+        }
+        File.WriteAllBytes(path, data);
+        return string.Format("restored={0} skipped={1}", restored, skipped);
+    }
+
+    private static void RestoreEntry(byte[] data, List<Entry> entries, BinaryReader br, uint type, ref int restored, ref int skipped)
+    {
+        int id = br.ReadInt32();
+        int offset = br.ReadInt32();
+        int size = br.ReadInt32();
+        byte[] bytes = br.ReadBytes(size);
+        Entry found = null;
+        foreach (Entry e in entries)
+        {
+            if (e.Type == type && e.Id == (uint)id) { found = e; break; }
+        }
+        if (found != null && found.DataOff == offset && size > 0 && offset >= 0 && offset + size <= data.Length)
+        {
+            Array.Copy(bytes, 0, data, offset, size);
+            WriteU32(data, found.LeafOff + 4, (uint)size);
+            restored++;
+        }
+        else
+        {
+            skipped++;
+        }
+    }
+
+    private static List<Entry> CollectIconEntries(byte[] data, List<Section> secs)
+    {
+        uint pe = BitConverter.ToUInt32(data, 0x3C);
+        int coff = (int)pe + 4;
+        int optsize = BitConverter.ToUInt16(data, coff + 16);
+        int opt = coff + 20;
+        ushort magic = BitConverter.ToUInt16(data, opt);
+        int dd = opt + (magic == 0x10B ? 96 : 112);
+        uint resRva = BitConverter.ToUInt32(data, dd + 16);
+        int resOff = RvaToOff(secs, resRva);
+        List<Entry> entries = new List<Entry>();
+        if (resOff >= 0) Walk(data, resOff, 0, new List<uint>(), entries, secs);
+        return entries;
+    }
+
     private static string PatchData(byte[] data, string hex, string newAumid, string oldAumid)
     {
         List<Section> secs = ParseSections(data);
@@ -258,6 +356,7 @@ public static class PhoenixPatcher
                 ent.LeafOff = leaf;
                 ent.DataOff = RvaToOff(secs, rva);
                 ent.Size = (int)size;
+                ent.Type = (np.Count > 0 ? np[0] : 0);
                 ent.IsGroup = (np.Count > 0 && np[0] == 14);
                 ent.Id = (np.Count > 1 ? np[1] : 0);
                 entries.Add(ent);
