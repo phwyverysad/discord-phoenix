@@ -64,6 +64,20 @@ $EngineBlock = {
     function Get-VRoot([string]$slug) {
         return (Join-Path $sync.Root $slug)
     }
+    function Remove-LongTree([string]$path) {
+        if (-not (Test-Path -LiteralPath $path)) { return }
+        $empty = Join-Path $env:TEMP ('phoenix-empty-' + [guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $empty -Force
+        try {
+            $rc = Get-Command robocopy.exe -ErrorAction SilentlyContinue
+            if ($rc) {
+                & $rc.Source $empty $path /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+            }
+        } catch {}
+        Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
 
     function New-VShortcut($v) {
         $vroot = Get-VRoot $v.Slug
@@ -257,12 +271,8 @@ exit /b 0
             Where-Object { $_.CommandLine -and $_.CommandLine -like ('*' + $mark + '*') } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 3
-        $removed = $false
-        for ($i = 0; $i -lt 8; $i++) {
-            try { Remove-Item -LiteralPath $vroot -Recurse -Force -ErrorAction Stop; $removed = $true; break }
-            catch { Start-Sleep -Seconds 1 }
-        }
-        if (-not $removed) { throw ("cannot remove " + $vroot) }
+        Remove-LongTree $vroot
+        if (Test-Path -LiteralPath $vroot) { throw ("cannot remove " + $vroot) }
         $name = 'Discord ' + $v.Short + '.lnk'
         foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))) {
             $lnk = Join-Path $dir $name
