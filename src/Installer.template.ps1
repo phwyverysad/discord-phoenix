@@ -46,6 +46,15 @@ function Get-DefaultRoot {
 $EngineBlock = {
     param($sync)
 
+    $LauncherCmd = @'
+@echo off
+set "LOCALAPPDATA=%~dp0Local"
+set "APPDATA=%~dp0Roaming"
+set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
+start "" "%~sdp0Local\Sunbird\sunbird.exe" --no-runtime
+exit /b 0
+'@
+
     function Add-ELog([string]$m) {
         $ts = [DateTime]::Now.ToString('HH:mm:ss')
         [void]$sync.Logs.Add("[$ts] $m")
@@ -349,6 +358,7 @@ $EngineBlock = {
             return
         }
         if (Test-Path (Join-Path $vroot 'launcher.cmd')) {
+            try { Set-Content -LiteralPath (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII -ErrorAction Stop } catch {}
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
             return
         }
@@ -379,15 +389,7 @@ $EngineBlock = {
             Add-ELog $sync.Lang.CustomLoaderMissing
         }
 
-        $cmd = @'
-@echo off
-set "LOCALAPPDATA=%~dp0Local"
-set "APPDATA=%~dp0Roaming"
-set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
-start "" "%~sdp0Local\Sunbird\sunbird.exe"
-exit /b 0
-'@
-        Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $cmd -Encoding ASCII
+        Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII
 
         Add-ELog ($sync.Lang.Patching + ' ' + $v.Short)
         $res = [PhoenixPatcher]::Patch((Join-Path $app 'Discord.exe'), $v.Hex, $v.Id)

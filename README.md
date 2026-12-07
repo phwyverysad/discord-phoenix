@@ -50,6 +50,13 @@ All base files and a standalone installer for each of the 12 programs are in the
 Each variant setup is self-contained. On a fresh PC the first one prepares the official
 Discord Phoenix base automatically (one-time 261 MB download), then installs that variant.
 
+## Fast launch
+
+Every variant's `launcher.cmd` starts the Sunbird loader with `--no-runtime`. The Discord
+window opens in about a second instead of waiting for the plugin runtime; the loader and
+`phoenix.dll` are still injected, but Sunbird plugins/settings are not loaded in this mode.
+Reinstalling an existing variant rewrites its launcher to the fast form.
+
 ## Compatibility
 
 - Windows 10/11 64-bit (Discord itself no longer runs on Windows 7/8; the installer and setup
