@@ -16,6 +16,27 @@ or download `install.ps1` and run:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
+## Setup EXE
+
+Download and run:
+
+```
+https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/dist/DiscordPhoenixSetup.exe
+```
+
+The setup checks Windows 10/11 64-bit + PowerShell 5.1 + Edge WebView2, downloads the latest
+launcher from GitHub, hides its own window and opens the Lumen interface with the 12 Discord
+cards and the Windows catalog. No console window is left behind. The EXE is unsigned, so
+Windows SmartScreen may warn.
+
+## Compatibility
+
+- Windows 10/11 64-bit (Discord itself no longer runs on Windows 7/8; the installer and setup
+  check the real OS version and show a clear message on unsupported systems)
+- Windows PowerShell 5.1
+- Microsoft Edge WebView2 for the Lumen interface (included with current Edge)
+- Discord Phoenix + Sunbird for the Discord variant cards; the Windows catalog works without them
+
 ## Sunbird tray icon hidden
 
 The installer now ships a custom Sunbird loader (`sunbird/phoenix.dll`) that keeps
