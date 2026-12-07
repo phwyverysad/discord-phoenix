@@ -37,7 +37,9 @@
     "InstallDone": "ติดตั้งเสร็จสิ้น",
     "UninstallDone": "ถอนการติดตั้งเสร็จสิ้น",
     "NoBase": "ไม่พบไฟล์ฐานของ Discord Phoenix",
-    "DiskUnit": "GB"
+    "DiskUnit": "GB",
+    "DefenderExclusions": "เพิ่ม Defender exclusions แล้ว",
+    "DefenderBlocked": "เพิ่ม Defender exclusions ไม่สำเร็จ (Tamper Protection อาจบล็อก)"
   },
   "EN": {
     "WindowTitle": "Discord Phoenix — 12 Variants",
@@ -77,6 +79,8 @@
     "InstallDone": "Install complete",
     "UninstallDone": "Uninstall complete",
     "NoBase": "Base Discord Phoenix files not found",
-    "DiskUnit": "GB"
+    "DiskUnit": "GB",
+    "DefenderExclusions": "Defender exclusions added",
+    "DefenderBlocked": "Could not apply Defender exclusions (Tamper Protection may block it)"
   }
 }

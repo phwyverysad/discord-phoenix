@@ -2,7 +2,8 @@ param(
     [string]$Root,
     [string[]]$Install,
     [string[]]$Uninstall,
-    [switch]$NoGui
+    [switch]$NoGui,
+    [switch]$SkipDefenderExclusion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -162,6 +163,8 @@ $Lang = @{
         UninstallDone = (T '4LiW4Lit4LiZ4LiB4Liy4Lij4LiV4Li04LiU4LiV4Lix4LmJ4LiH4LmA4Liq4Lij4LmH4LiI4Liq4Li04LmJ4LiZ')
         NoBase = (T '4LmE4Lih4LmI4Lie4Lia4LmE4Lif4Lil4LmM4LiQ4Liy4LiZ4LiC4Lit4LiHIERpc2NvcmQgUGhvZW5peA==')
         DiskUnit = (T 'R0I=')
+        DefenderExclusions = (T '4LmA4Lie4Li04LmI4LihIERlZmVuZGVyIGV4Y2x1c2lvbnMg4LmB4Lil4LmJ4Lin')
+        DefenderBlocked = (T '4LmA4Lie4Li04LmI4LihIERlZmVuZGVyIGV4Y2x1c2lvbnMg4LmE4Lih4LmI4Liq4Liz4LmA4Lij4LmH4LiIIChUYW1wZXIgUHJvdGVjdGlvbiDguK3guLLguIjguJrguKXguYfguK3guIEp')
     }
     EN = @{
         WindowTitle = 'Discord Phoenix - 12 Variants'
@@ -202,6 +205,8 @@ $Lang = @{
         UninstallDone = 'Uninstall complete'
         NoBase = 'Base Discord Phoenix files not found'
         DiskUnit = 'GB'
+        DefenderExclusions = 'Defender exclusions added'
+        DefenderBlocked = 'Could not apply Defender exclusions (Tamper Protection may block it)'
     }
 }
 
@@ -595,6 +600,54 @@ $EngineBlock = {
         }
     }
 
+    function Ensure-DefenderExclusions([string]$root) {
+        $paths = @(
+            (Join-Path $env:LOCALAPPDATA 'Sunbird'),
+            (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'),
+            $root,
+            (Join-Path $env:TEMP 'discord-phoenix-install.ps1')
+        ) | Select-Object -Unique
+        $procs = @('sunbird.exe', 'Discord.exe')
+        $lines = @()
+        foreach ($p in $paths) { $lines += "Add-MpPreference -ExclusionPath '$p' -ErrorAction SilentlyContinue" }
+        foreach ($p in $procs) { $lines += "Add-MpPreference -ExclusionProcess '$p' -ErrorAction SilentlyContinue" }
+        $lines += '$pref = Get-MpPreference'
+        $lines += '$missing = @()'
+        $lines += "foreach (`$p in @('" + ($paths -join "','") + "')) { if (`$pref.ExclusionPath -notcontains `$p) { `$missing += `$p } }"
+        $lines += "foreach (`$p in @('" + ($procs -join "','") + "')) { if (`$pref.ExclusionProcess -notcontains `$p) { `$missing += `$p } }"
+        $lines += 'if ($missing.Count -gt 0) { Write-Output ("MISSING: " + ($missing -join "; ")); exit 1 }'
+        $lines += 'Write-Output "OK"; exit 0'
+        $payload = $lines -join "`r`n"
+        $tmp = Join-Path $env:TEMP 'phoenix-defender-exclusions.ps1'
+        try { Set-Content -LiteralPath $tmp -Value $payload -Encoding UTF8 } catch {
+            Add-ELog ($sync.Lang.DefenderBlocked + ' ' + $_.Exception.Message)
+            return $false
+        }
+        $admin = $false
+        try {
+            $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        } catch {}
+        $code = 1
+        try {
+            if ($admin) {
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tmp | Out-Null
+                $code = $LASTEXITCODE
+            } else {
+                $p = Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmp -PassThru -Wait -WindowStyle Hidden
+                $code = $p.ExitCode
+            }
+        } catch {
+            Add-ELog ($sync.Lang.DefenderBlocked + ' ' + $_.Exception.Message)
+            return $false
+        }
+        if ($code -ne 0) {
+            Add-ELog $sync.Lang.DefenderBlocked
+            return $false
+        }
+        Add-ELog $sync.Lang.DefenderExclusions
+        return $true
+    }
+
     function Install-One($v) {
         $vroot = Get-VRoot $v.Slug
         if ($v.Main) {
@@ -670,6 +723,9 @@ exit /b 0
 
     try {
         if (-not $sync.Root) { throw 'no root' }
+        if ($sync.Action -eq 'Install' -and -not $sync.SkipExclusions) {
+            if (-not (Ensure-DefenderExclusions $sync.Root)) { throw $sync.Lang.DefenderBlocked }
+        }
         $targets = @($sync.Variants | Where-Object { $sync.Slugs -contains $_.Slug })
         $sync.Total = $targets.Count
         if ($sync.Total -eq 0) { throw $sync.Lang.SelectOne }
@@ -1107,6 +1163,7 @@ __CARDS__
             Progress = 0
             Total = 0
             PatcherCs = $PatcherCs
+            SkipExclusions = $false
         })
         $script:Sync = $sync
 
@@ -1226,6 +1283,7 @@ if ($Install -or $Uninstall -or $NoGui) {
         Progress = 0
         Total = 0
         PatcherCs = $PatcherCs
+        SkipExclusions = [bool]$SkipDefenderExclusion
     })
     & $EngineBlock $sync
     while ($sync.Logs.Count -gt 0) {
