@@ -1081,6 +1081,35 @@ exit /b 0
         return $null
     }
 
+    function Remove-BaseAutoInstall {
+        $dirs = @(
+            [Environment]::GetFolderPath('Desktop'),
+            [Environment]::GetFolderPath('CommonDesktopDirectory'),
+            (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+            (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs')
+        )
+        foreach ($d in ($dirs | Select-Object -Unique)) {
+            if (-not $d -or -not (Test-Path -LiteralPath $d)) { continue }
+            $lnk = Join-Path $d 'Discord Phoenix.lnk'
+            if (Test-Path -LiteralPath $lnk) {
+                try { Remove-Item -LiteralPath $lnk -Force -ErrorAction Stop } catch {}
+            }
+        }
+        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DiscordPhoenix'
+        if (Test-Path $key) {
+            try {
+                $u = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).UninstallString
+                if ($u -and $u -like '*DiscordPhoenix*') {
+                    Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            } catch {}
+        }
+        $setupExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\DiscordPhoenixSetup.exe'
+        if (Test-Path -LiteralPath $setupExe) {
+            try { Remove-Item -LiteralPath $setupExe -Force -ErrorAction Stop } catch {}
+        }
+    }
+
     function Get-BaseAumid {
         $m = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\aumid.txt'
         if (Test-Path -LiteralPath $m) {
@@ -1238,6 +1267,7 @@ exit /b 0
                 } catch {}
                 Start-Sleep -Milliseconds 50
             }
+            Remove-BaseAutoInstall
             Set-BaseReadyAumid
             Add-ELog ($sync.Lang.BaseReady + ' (' + [Math]::Round(((Get-Date) - $baseStart).TotalSeconds) + 's)')
         } finally {
