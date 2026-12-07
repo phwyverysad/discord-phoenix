@@ -1,19 +1,18 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyTitle("Discord Phoenix Setup")]
-[assembly: System.Reflection.AssemblyProduct("Discord Phoenix")]
-[assembly: System.Reflection.AssemblyCompany("phwyverysad")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyTitle("Discord Phoenix Setup")]
+[assembly: AssemblyProduct("Discord Phoenix")]
+[assembly: AssemblyCompany("phwyverysad")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
 
 namespace DiscordPhoenixSetup
 {
@@ -30,8 +29,6 @@ namespace DiscordPhoenixSetup
 
     internal sealed class SetupForm : Form
     {
-        private const string ApiUrl = "https://api.github.com/repos/phwyverysad/powershell/contents/launcher.ps1?ref=main";
-        private const string RawUrl = "https://raw.githubusercontent.com/phwyverysad/powershell/main/launcher.ps1";
         private const string ReadmeUrl = "https://github.com/phwyverysad/discord-phoenix#requirements";
         private readonly Label _status;
         private readonly ProgressBar _bar;
@@ -58,7 +55,7 @@ namespace DiscordPhoenixSetup
             title.Location = new Point(24, 20);
 
             Label sub = new Label();
-            sub.Text = "Setup downloads the latest installer from GitHub.";
+            sub.Text = "Everything is included - no download needed.";
             sub.ForeColor = Color.FromArgb(138, 107, 117);
             sub.AutoSize = true;
             sub.Location = new Point(26, 54);
@@ -77,7 +74,7 @@ namespace DiscordPhoenixSetup
             _bar.Location = new Point(26, 136);
 
             Label note = new Label();
-            note.Text = "Windows 10/11 64-bit + PowerShell 5.1 + Microsoft Edge WebView2 (included with Edge).";
+            note.Text = "Windows 10/11 64-bit + PowerShell 5.1 + Microsoft Edge WebView2.";
             note.ForeColor = Color.FromArgb(160, 130, 140);
             note.AutoSize = false;
             note.Size = new Size(448, 34);
@@ -140,11 +137,60 @@ namespace DiscordPhoenixSetup
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
         }
 
+        private static string LocalAppData
+        {
+            get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); }
+        }
+
+        private static void Extract(string resource, string dest)
+        {
+            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+            {
+                if (input == null) throw new Exception("Missing setup resource: " + resource);
+                string dir = Path.GetDirectoryName(dest);
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                string temp = dest + ".tmp";
+                using (FileStream output = File.Create(temp))
+                {
+                    input.CopyTo(output);
+                }
+                if (File.Exists(dest)) File.Delete(dest);
+                File.Move(temp, dest);
+            }
+        }
+
+        private static bool WebView2Installed()
+        {
+            const string id = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+            string[] paths = new string[]
+            {
+                @"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\" + id,
+                @"SOFTWARE\Microsoft\EdgeUpdate\Clients\" + id
+            };
+            RegistryKey[] roots = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
+            foreach (RegistryKey root in roots)
+            {
+                foreach (string path in paths)
+                {
+                    try
+                    {
+                        using (RegistryKey key = root.OpenSubKey(path))
+                        {
+                            if (key == null) continue;
+                            string pv = key.GetValue("pv") as string;
+                            if (!string.IsNullOrEmpty(pv) && pv != "0.0.0.0") return true;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return false;
+        }
+
         private void Run()
         {
             try
             {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 Version os = TrueOsVersion();
                 if (os.Major < 10)
                 {
@@ -162,40 +208,49 @@ namespace DiscordPhoenixSetup
                     return;
                 }
 
-                SetStatus("Downloading the launcher from GitHub...");
-                string script = Path.Combine(Path.GetTempPath(), "lumen-launcher.ps1");
-                string text = null;
-                try
+                string baseDir = Path.Combine(LocalAppData, "phwyverysad");
+                string dpDir = Path.Combine(baseDir, "discord-phoenix");
+                string binDir = Path.Combine(LocalAppData, "PowerShellLauncher", "bin");
+
+                SetStatus("Extracting the launcher and Discord installer...");
+                string launcher = Path.Combine(baseDir, "launcher.ps1");
+                Extract("LumenLauncher.ps1", launcher);
+                Extract("DiscordInstall.ps1", Path.Combine(dpDir, "install.ps1"));
+                Extract("SunbirdLoader.dll", Path.Combine(dpDir, "phoenix.dll"));
+                Extract("WebViewCore.dll", Path.Combine(binDir, "Microsoft.Web.WebView2.Core.dll"));
+                Extract("WebViewWpf.dll", Path.Combine(binDir, "Microsoft.Web.WebView2.Wpf.dll"));
+                Extract("WebViewLoader.dll", Path.Combine(binDir, "WebView2Loader.dll"));
+
+                if (new FileInfo(launcher).Length < 100000 ||
+                    new FileInfo(Path.Combine(dpDir, "install.ps1")).Length < 50000 ||
+                    new FileInfo(Path.Combine(dpDir, "phoenix.dll")).Length < 1000000)
                 {
-                    using (WebClient wc = new WebClient())
-                    {
-                        wc.Headers.Add("User-Agent", "DiscordPhoenixSetup/1.0");
-                        string json = wc.DownloadString(ApiUrl);
-                        JavaScriptSerializer ser = new JavaScriptSerializer();
-                        Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(json);
-                        string b64 = (string)obj["content"];
-                        text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64.Replace("\n", "").Replace("\r", "")));
-                    }
-                }
-                catch
-                {
-                    using (WebClient wc = new WebClient())
-                    {
-                        wc.Headers.Add("User-Agent", "DiscordPhoenixSetup/1.0");
-                        text = wc.DownloadString(RawUrl);
-                    }
-                }
-                File.WriteAllText(script, text, new System.Text.UTF8Encoding(false));
-                if (!File.Exists(script) || new FileInfo(script).Length < 100000)
-                {
-                    Fail("The downloaded installer looks incomplete.\r\nCheck your connection and run setup again.");
+                    Fail("The bundled files look incomplete. Run setup again.");
                     return;
+                }
+
+                if (!WebView2Installed())
+                {
+                    SetStatus("Installing Microsoft Edge WebView2...");
+                    string bootstrapper = Path.Combine(Path.GetTempPath(), "MicrosoftEdgeWebview2Setup.exe");
+                    Extract("WebView2Setup.exe", bootstrapper);
+                    ProcessStartInfo wv = new ProcessStartInfo(bootstrapper, "/silent /install");
+                    wv.UseShellExecute = true;
+                    using (Process p = Process.Start(wv))
+                    {
+                        p.WaitForExit(300000);
+                    }
+                    if (!WebView2Installed())
+                    {
+                        Fail("Microsoft Edge WebView2 could not be installed.\r\nInstall it from Microsoft, then run setup again.");
+                        return;
+                    }
                 }
 
                 SetStatus("Opening the launcher...");
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
-                psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"";
+                psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + launcher + "\"";
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
@@ -208,7 +263,6 @@ namespace DiscordPhoenixSetup
                 Fail("Setup could not continue: " + ex.Message);
             }
         }
-
 
         [StructLayout(LayoutKind.Sequential)]
         private struct OSVERSIONINFOEX
