@@ -52,6 +52,9 @@ Discord Phoenix base automatically (one-time 261 MB download), then installs tha
 The Lumen sidebar also has a **Download base files** button for fetching the base before
 installing any card.
 
+On launch Lumen checks the base and shows a **Download the base first** prompt when it is
+missing; the 12 Discord cards stay locked until the base is ready.
+
 The base download uses `aria2c` (16 connections, multiple mirrors, checksum verification)
 when it is available, with a normal HTTP fallback. If the base ever has to be prepared while
 variants already exist, the installer moves the variants aside first and restores them after,
