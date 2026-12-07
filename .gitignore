@@ -11,6 +11,8 @@ __pycache__/
 installs/
 test-output/
 *.lnk
+single/.build/
+single/payload/
 
 # OS / editor
 Thumbs.db

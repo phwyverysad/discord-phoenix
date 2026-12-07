@@ -34,6 +34,22 @@ Discord cards and the Windows catalog. On a fresh PC the first Discord install p
 official Discord Phoenix base automatically (a one-time download); later variants reuse it.
 No console window is left behind. The EXE is unsigned, so Windows SmartScreen may warn.
 
+## Release v.0.0.1 — one installer per variant
+
+All base files and a standalone installer for each of the 12 programs are in the
+[release](https://github.com/phwyverysad/discord-phoenix/releases/tag/v.0.0.1):
+
+- `DiscordPhoenix-Setup.exe`, `DiscordTitan-Setup.exe`, `DiscordHydra-Setup.exe`,
+  `DiscordValkyrie-Setup.exe`, `DiscordAtlas-Setup.exe`, `DiscordGriffin-Setup.exe`,
+  `DiscordOrion-Setup.exe`, `DiscordKraken-Setup.exe`, `DiscordGenesis-Setup.exe`,
+  `DiscordCerberus-Setup.exe`, `DiscordHelios-Setup.exe`, `DiscordChronos-Setup.exe`
+- `windows-x64-setup.exe` (official Discord Phoenix client), `DiscordPhoenixSetup.exe`
+  (setup engine), `phoenix.dll` (tray-hidden loader), `phoenix-inject.exe`, `install.ps1`
+  and `launcher.ps1`
+
+Each variant setup is self-contained. On a fresh PC the first one prepares the official
+Discord Phoenix base automatically (one-time 261 MB download), then installs that variant.
+
 ## Compatibility
 
 - Windows 10/11 64-bit (Discord itself no longer runs on Windows 7/8; the installer and setup
