@@ -24,7 +24,10 @@ $desktopDir = [Environment]::GetFolderPath('Desktop')
 $lnkStart = Join-Path $startDir 'Discord Phoenix.lnk'
 $lnkDesktop = Join-Path $desktopDir 'Discord Phoenix.lnk'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DiscordPhoenix'
-$vbs = Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers\phoenix.vbs'
+$launchDir = Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers'
+$launcher = Join-Path $launchDir 'PhoenixLaunch.exe'
+$ini = Join-Path $launchDir 'phoenix.ini'
+$vbs = Join-Path $launchDir 'phoenix.vbs'
 $roots = @(
     (Join-Path $env:USERPROFILE 'Downloads\71F7~1\Phoenix12'),
     (Join-Path $env:USERPROFILE 'Downloads\Phoenix12'),
@@ -64,7 +67,7 @@ function Stop-OurApps {
 
 function Clean-State {
     Stop-OurApps
-    foreach ($p in @($lnkStart, $lnkDesktop, $vbs)) {
+    foreach ($p in @($lnkStart, $lnkDesktop, $ini, $vbs)) {
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
     }
     if (Test-Path $uninstallKey) { Remove-Item -Path $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
@@ -140,14 +143,29 @@ $sh = New-Object -ComObject WScript.Shell
 Check 'phoenix variant exe exists' ($null -ne $variantExe)
 Check 'start menu shortcut created' (Test-Path $lnkStart)
 Check 'desktop shortcut created' (Test-Path $lnkDesktop)
-Check 'launcher script created' (Test-Path $vbs)
+Check 'native launcher created' (Test-Path $launcher)
+Check 'launcher config created' (Test-Path $ini)
+Check 'no vbs launcher created' (-not (Test-Path $vbs))
 if (Test-Path $lnkStart) {
     $sc = $sh.CreateShortcut($lnkStart)
-    Check 'shortcut runs the launcher' ($sc.TargetPath -like '*wscript.exe' -and $sc.Arguments -like '*phoenix.vbs*')
+    Check 'shortcut runs the native launcher' ($sc.TargetPath -eq $launcher -and $sc.Arguments -like '*phoenix.ini*')
 }
-if (Test-Path $vbs) {
-    $text = Get-Content -LiteralPath $vbs -Raw
-    Check 'launcher points at the variant exe' ($variantExe -and $text.Contains($variantExe))
+if (Test-Path $ini) {
+    $text = Get-Content -LiteralPath $ini -Raw
+    Check 'launcher config points at the variant exe' ($variantExe -and $text.Contains($variantExe))
+}
+if ($variantExe -and (Test-Path $lnkStart)) {
+    Start-Process -FilePath $lnkStart
+    $started = $null
+    for ($i = 0; $i -lt 150; $i++) {
+        $started = Get-Process Discord -ErrorAction SilentlyContinue |
+            Where-Object { try { $_.Path -eq $variantExe } catch { $false } } |
+            Select-Object -First 1
+        if ($started) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    Check 'shortcut launches the app without vbs' ($null -ne $started)
+    if ($started) { Start-Sleep -Seconds 1; Stop-OurApps }
 }
 if ($variantExe) {
     $crashExe = Join-Path (Split-Path -Parent $variantExe) 'Discord Phoenix Crash Handler.exe'

@@ -56,12 +56,21 @@ $itext = $ilines -join "`r`n"
 
 $tpl = Get-Content (Join-Path $root 'src\Installer.template.ps1') -Raw -Encoding UTF8
 $cs = Get-Content (Join-Path $root 'src\PatchApp.cs') -Raw -Encoding UTF8
+$launcherExe = Join-Path $root 'src\PhoenixLaunch.exe'
+$launcherSrc = Join-Path $root 'src\Launcher.cs'
+if (-not (Test-Path -LiteralPath $launcherExe) -or ((Get-Item -LiteralPath $launcherExe).LastWriteTime -lt (Get-Item -LiteralPath $launcherSrc).LastWriteTime)) {
+    $fw = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+    & (Join-Path $fw 'csc.exe') /nologo /target:winexe /out:$launcherExe /r:"$fw\System.dll" $launcherSrc
+    if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
+}
+$launcherB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($launcherExe))
 
 $out = $tpl
 $out = $out.Replace('__VARIANTS_PS__', $vtext)
 $out = $out.Replace('__LANG_PS__', $ltext)
 $out = $out.Replace('__ICONS_PS__', $itext)
 $out = $out.Replace('__PATCHER_CS__', $cs)
+$out = $out.Replace('__LAUNCHER_B64__', $launcherB64)
 $out = $out.Replace([char]0x2014, '-')
 
 $dest = Join-Path $root 'install.ps1'

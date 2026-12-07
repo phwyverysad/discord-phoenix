@@ -117,6 +117,8 @@ function Get-DefaultRoot {
 $EngineBlock = {
     param($sync)
 
+    $LauncherExeB64 = '__LAUNCHER_B64__'
+
     $LauncherCmd = @'
 @echo off
 set "LOCALAPPDATA=%~dp0Local"
@@ -312,16 +314,23 @@ exit /b 0
         $data = Join-Path $vroot 'Local\DiscordPhoenix'
         $launchDir = Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers'
         $null = New-Item -ItemType Directory -Path $launchDir -Force
-        $vbs = Join-Path $launchDir ($v.Slug + '.vbs')
-        $vbsLines = @(
-            'Set sh = CreateObject("WScript.Shell")',
-            ('sh.Environment("PROCESS")("LOCALAPPDATA") = "' + $local + '"'),
-            ('sh.Environment("PROCESS")("APPDATA") = "' + $roam + '"'),
-            ('sh.Environment("PROCESS")("LIBDISCORD_DATA_DIR") = "' + $data + '"'),
-            ('sh.CurrentDirectory = "' + $vroot + '"'),
-            ('sh.Run """' + $app + '""", 1, False')
+        $launcher = Join-Path $launchDir 'PhoenixLaunch.exe'
+        try {
+            [IO.File]::WriteAllBytes($launcher, [Convert]::FromBase64String($LauncherExeB64))
+        } catch {}
+        $ini = Join-Path $launchDir ($v.Slug + '.ini')
+        $cfg = @(
+            ('exe=' + $app),
+            ('workdir=' + $vroot),
+            ('local=' + $local),
+            ('roaming=' + $roam),
+            ('data=' + $data)
         )
-        Set-Content -LiteralPath $vbs -Value $vbsLines -Encoding Unicode
+        try {
+            [IO.File]::WriteAllLines($ini, $cfg, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {}
+        $oldVbs = Join-Path $launchDir ($v.Slug + '.vbs')
+        if (Test-Path -LiteralPath $oldVbs) { Remove-Item -LiteralPath $oldVbs -Force -ErrorAction SilentlyContinue }
         $ws = New-Object -ComObject WScript.Shell
         $desktop = [Environment]::GetFolderPath('Desktop')
         $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
@@ -330,8 +339,8 @@ exit /b 0
             if (-not (Test-Path $dir)) { continue }
             $lnk = Join-Path $dir $name
             $s = $ws.CreateShortcut($lnk)
-            $s.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
-            $s.Arguments = '"' + $vbs + '"'
+            $s.TargetPath = $launcher
+            $s.Arguments = '"' + $ini + '"'
             $s.WorkingDirectory = $launchDir
             $s.IconLocation = $app + ',0'
             $s.Description = $v.Name
@@ -778,8 +787,9 @@ exit /b 0
             $lnk = Join-Path $dir $name
             if (Test-Path $lnk) { Remove-Item $lnk -Force -ErrorAction SilentlyContinue }
         }
-        $vbs = Join-Path (Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers') ($v.Slug + '.vbs')
-        Remove-Item -LiteralPath $vbs -Force -ErrorAction SilentlyContinue
+        $launchDir = Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers'
+        Remove-Item -LiteralPath (Join-Path $launchDir ($v.Slug + '.vbs')) -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $launchDir ($v.Slug + '.ini')) -Force -ErrorAction SilentlyContinue
         Add-ELog ([string]::Format($sync.Lang.Removed, $v.Short))
     }
 
