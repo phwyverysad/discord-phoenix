@@ -634,6 +634,12 @@ $EngineBlock = {
             (Join-Path $env:TEMP 'lumen-launcher.ps1')
         ) | Select-Object -Unique
         $procs = @('sunbird.exe', 'Discord.exe')
+        $marker = Join-Path $env:LOCALAPPDATA 'phwyverysad\defender-exclusions.ok'
+        $asked = Join-Path $env:LOCALAPPDATA 'phwyverysad\defender-exclusions.requested'
+        if (Test-Path $marker) {
+            Add-ELog $sync.Lang.DefenderExclusions
+            return $true
+        }
         $lines = @()
         foreach ($p in $paths) { $lines += "Add-MpPreference -ExclusionPath '$p' -ErrorAction SilentlyContinue" }
         foreach ($p in $procs) { $lines += "Add-MpPreference -ExclusionProcess '$p' -ErrorAction SilentlyContinue" }
@@ -642,6 +648,9 @@ $EngineBlock = {
         $lines += "foreach (`$p in @('" + ($paths -join "','") + "')) { if (`$pref.ExclusionPath -notcontains `$p) { `$missing += `$p } }"
         $lines += "foreach (`$p in @('" + ($procs -join "','") + "')) { if (`$pref.ExclusionProcess -notcontains `$p) { `$missing += `$p } }"
         $lines += 'if ($missing.Count -gt 0) { Write-Output ("MISSING: " + ($missing -join "; ")); exit 1 }'
+        $lines += "New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$marker') | Out-Null"
+        $lines += "Set-Content -LiteralPath '$marker' -Value 'ok' -Encoding ASCII -ErrorAction SilentlyContinue"
+        $lines += "Remove-Item -LiteralPath '$asked' -Force -ErrorAction SilentlyContinue"
         $lines += 'Write-Output "OK"; exit 0'
         $payload = $lines -join "`r`n"
         $tmp = Join-Path $env:TEMP 'phoenix-defender-exclusions.ps1'
@@ -675,13 +684,26 @@ $EngineBlock = {
                 return $false
             }
             Add-ELog $sync.Lang.DefenderExclusions
+            try {
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker)
+                Set-Content -LiteralPath $marker -Value 'ok' -Encoding ASCII -ErrorAction SilentlyContinue
+            } catch {}
+            return $true
+        }
+        if (Test-Path $asked) {
+            Add-ELog 'Defender exclusions were already requested; skipping the UAC prompt'
             return $true
         }
         try {
             Add-ELog 'Requesting administrator approval for Defender exclusions (UAC)...'
             Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmp -WindowStyle Hidden | Out-Null
+            try {
+                $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $asked)
+                Set-Content -LiteralPath $asked -Value 'requested' -Encoding ASCII -ErrorAction SilentlyContinue
+            } catch {}
             Add-ELog 'Exclusions continue in the background; install is not waiting for UAC'
         } catch {
+            Remove-Item -LiteralPath $asked -Force -ErrorAction SilentlyContinue
             Add-ELog ('Defender exclusions not added: ' + $_.Exception.Message)
         }
         return $true
