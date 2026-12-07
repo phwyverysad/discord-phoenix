@@ -51,3 +51,7 @@ foreach ($v in $variants) {
     if ($LASTEXITCODE -ne 0) { throw "csc failed for $slug" }
     Write-Host ("built " + $exe)
 }
+
+Write-Host ""
+Write-Host ("OUTPUT DIR: " + $outDir)
+Get-ChildItem -LiteralPath $outDir -Filter "*.exe" | Sort-Object Name | ForEach-Object { Write-Host ("OUTPUT: " + $_.FullName) }

@@ -12,3 +12,5 @@ if not exist dist mkdir dist
  /resource:setup\assets\WebViewLoader.dll,WebViewLoader.dll ^
  /resource:setup\assets\MicrosoftEdgeWebview2Setup.exe,WebView2Setup.exe ^
  setup\DiscordPhoenixSetup.cs
+
+echo OUTPUT: %CD%\dist\DiscordPhoenixSetup.exe
