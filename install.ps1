@@ -1311,13 +1311,13 @@ __CARDS__
 
 $sysIssues = @()
 if ([Environment]::OSVersion.Version.Major -lt 10) {
-    $sysIssues += ("ต้องใช้ Windows 10 64-bit ขึ้นไป (เครื่องนี้: " + [Environment]::OSVersion.VersionString + ")")
+    $sysIssues += ("Windows 10 64-bit or newer is required (this PC: " + [Environment]::OSVersion.VersionString + ")")
 }
 if (-not [Environment]::Is64BitOperatingSystem) {
-    $sysIssues += 'ต้องใช้ Windows 64-bit'
+    $sysIssues += 'A 64-bit version of Windows is required.'
 }
 if ($PSVersionTable.PSVersion.Major -lt 5) {
-    $sysIssues += ('ต้องใช้ PowerShell 5.1 ขึ้นไป (เครื่องนี้: ' + $PSVersionTable.PSVersion.ToString() + ')')
+    $sysIssues += ('PowerShell 5.1 or newer is required (this PC: ' + $PSVersionTable.PSVersion.ToString() + ')')
 }
 if ($sysIssues.Count -gt 0) {
     $sysMsg = ($sysIssues -join [Environment]::NewLine)
