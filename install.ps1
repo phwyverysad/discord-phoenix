@@ -535,6 +535,7 @@ $EngineBlock = {
     function Add-ELog([string]$m) {
         $ts = [DateTime]::Now.ToString('HH:mm:ss')
         [void]$sync.Logs.Add("[$ts] $m")
+        try { Write-Host ("[$ts] $m") } catch {}
     }
 
     function Copy-Tree([string]$src, [string]$dst) {
@@ -626,8 +627,11 @@ $EngineBlock = {
         $paths = @(
             (Join-Path $env:LOCALAPPDATA 'Sunbird'),
             (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'),
+            (Join-Path $env:LOCALAPPDATA 'phwyverysad'),
+            (Join-Path $env:LOCALAPPDATA 'PowerShellLauncher'),
             $root,
-            (Join-Path $env:TEMP 'discord-phoenix-install.ps1')
+            (Join-Path $env:TEMP 'discord-phoenix-install.ps1'),
+            (Join-Path $env:TEMP 'lumen-launcher.ps1')
         ) | Select-Object -Unique
         $procs = @('sunbird.exe', 'Discord.exe')
         $lines = @()
@@ -645,32 +649,52 @@ $EngineBlock = {
             Add-ELog ($sync.Lang.DefenderBlocked + ' ' + $_.Exception.Message)
             return $false
         }
+        try {
+            $pref = Get-MpPreference -ErrorAction Stop
+            $missing = @()
+            foreach ($p in $paths) { if ($pref.ExclusionPath -notcontains $p) { $missing += $p } }
+            foreach ($p in $procs) { if ($pref.ExclusionProcess -notcontains $p) { $missing += $p } }
+            if ($missing.Count -eq 0) {
+                Add-ELog $sync.Lang.DefenderExclusions
+                return $true
+            }
+        } catch {}
         $admin = $false
         try {
             $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         } catch {}
-        $code = 1
-        try {
-            if ($admin) {
+        if ($admin) {
+            try {
                 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tmp | Out-Null
-                $code = $LASTEXITCODE
-            } else {
-                $p = Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmp -PassThru -Wait -WindowStyle Hidden
-                $code = $p.ExitCode
+            } catch {
+                Add-ELog ($sync.Lang.DefenderBlocked + ' ' + $_.Exception.Message)
+                return $false
             }
+            if ($LASTEXITCODE -ne 0) {
+                Add-ELog $sync.Lang.DefenderBlocked
+                return $false
+            }
+            Add-ELog $sync.Lang.DefenderExclusions
+            return $true
+        }
+        try {
+            Add-ELog 'Requesting administrator approval for Defender exclusions (UAC)...'
+            Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmp -WindowStyle Hidden | Out-Null
+            Add-ELog 'Exclusions continue in the background; install is not waiting for UAC'
         } catch {
-            Add-ELog ($sync.Lang.DefenderBlocked + ' ' + $_.Exception.Message)
-            return $false
+            Add-ELog ('Defender exclusions not added: ' + $_.Exception.Message)
         }
-        if ($code -ne 0) {
-            Add-ELog $sync.Lang.DefenderBlocked
-            return $false
-        }
-        Add-ELog $sync.Lang.DefenderExclusions
         return $true
     }
 
     function Get-CustomLoader {
+        if ($sync.ScriptRoot) {
+            $local = Join-Path $sync.ScriptRoot 'phoenix.dll'
+            if ((Test-Path $local) -and ((Get-Item $local).Length -gt 1MB)) {
+                Add-ELog 'Using the bundled Sunbird loader'
+                return $local
+            }
+        }
         $cache = Join-Path $sync.Root '.cache'
         $null = New-Item -ItemType Directory -Path $cache -Force
         $dst = Join-Path $cache 'phoenix-custom.dll'
@@ -679,10 +703,12 @@ $EngineBlock = {
             Remove-Item $dst -Force -ErrorAction SilentlyContinue
         }
         $url = 'https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/sunbird/phoenix.dll'
+        Add-ELog 'Downloading the Sunbird tray-hidden loader (about 30 MB)...'
         try {
             $ProgressPreference = 'SilentlyContinue'
             Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing -TimeoutSec 120
             if ((Get-Item $dst).Length -lt 1MB) { throw 'downloaded loader is too small' }
+            Add-ELog 'Sunbird loader downloaded'
             return $dst
         } catch {
             Add-ELog ('custom loader: ' + $_.Exception.Message)
@@ -772,7 +798,7 @@ exit /b 0
     try {
         if (-not $sync.Root) { throw 'no root' }
         if ($sync.Action -eq 'Install' -and -not $sync.SkipExclusions) {
-            if (-not (Ensure-DefenderExclusions $sync.Root)) { throw $sync.Lang.DefenderBlocked }
+            $null = Ensure-DefenderExclusions $sync.Root
         }
         $targets = @($sync.Variants | Where-Object { $sync.Slugs -contains $_.Slug })
         $sync.Total = $targets.Count
@@ -1211,6 +1237,7 @@ __CARDS__
             Progress = 0
             Total = 0
             PatcherCs = $PatcherCs
+            ScriptRoot = $PSScriptRoot
             SkipExclusions = $false
         })
         $script:Sync = $sync
@@ -1351,13 +1378,10 @@ if ($Install -or $Uninstall -or $NoGui) {
         Progress = 0
         Total = 0
         PatcherCs = $PatcherCs
+        ScriptRoot = $PSScriptRoot
         SkipExclusions = [bool]$SkipDefenderExclusion
     })
     & $EngineBlock $sync
-    while ($sync.Logs.Count -gt 0) {
-        Write-Host $sync.Logs[0]
-        $sync.Logs.RemoveAt(0)
-    }
     if ($sync.Error) { exit 1 } else { exit 0 }
 }
 
