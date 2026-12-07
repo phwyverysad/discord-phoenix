@@ -6,6 +6,9 @@ param(
     [switch]$SkipDefenderExclusion
 )
 
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+$OutputEncoding = [System.Text.Encoding]::UTF8
+
 $ErrorActionPreference = 'Stop'
 
 function T([string]$b) {
