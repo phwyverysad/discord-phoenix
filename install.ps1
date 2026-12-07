@@ -5,6 +5,7 @@ param(
     [switch]$NoGui,
     [switch]$LegacyGui,
     [switch]$PrepareBase,
+    [switch]$RemoveBase,
     [switch]$SkipDefenderExclusion
 )
 
@@ -290,17 +291,54 @@ public static class PhoenixPatcher
         return result;
     }
 
-    private static string PatchData(byte[] data, string hex, string newAumid, string oldAumid)
+    public static string PatchGate(string path)
+    {
+        byte[] data = File.ReadAllBytes(path);
+        string result = ApplyGate(data, ParseSections(data));
+        File.WriteAllBytes(path, data);
+        return result;
+    }
+
+    const uint GateRva = 0x737CD8D;
+    const uint EnforcedRva = 0x471029;
+    const uint ExpiryStateRva = 0x3BABE6;
+    const uint ExpiryTailRva = 0x3BABE8;
+
+    private static string ApplyGate(byte[] data, List<Section> secs)
+    {
+        int gate = RvaToOff(secs, GateRva);
+        int enf = RvaToOff(secs, EnforcedRva);
+        int st = RvaToOff(secs, ExpiryStateRva);
+        int tl = RvaToOff(secs, ExpiryTailRva);
+        if (gate < 0 || enf < 0 || st < 0 || tl < 0) return " gate=skip";
+        int done = 0;
+        if (data[gate] == 0xB0 && data[gate + 1] == 0x02 && data[gate + 2] == 0xC3) done |= 1;
+        else if (data[gate] == 0x55 && data[gate + 1] == 0x56 && data[gate + 2] == 0x57)
+        {
+            data[gate] = 0xB0; data[gate + 1] = 0x02; data[gate + 2] = 0xC3; done |= 1;
+        }
+        if (data[enf] == 0x31 && data[enf + 1] == 0xC0 && data[enf + 2] == 0xC3) done |= 2;
+        else if (data[enf] == 0x48 && data[enf + 1] == 0x83 && data[enf + 2] == 0xEC)
+        {
+            data[enf] = 0x31; data[enf + 1] = 0xC0; data[enf + 2] = 0xC3; done |= 2;
+        }
+        bool exp = data[st] == 0x89 && data[st + 1] == 0x01 && data[st + 2] == 0x48 && data[st + 3] == 0x89 && data[st + 4] == 0xC8 && data[st + 5] == 0xC3;
+        if (!exp && data[tl] == 0x89 && data[tl + 1] == 0x01 && data[tl + 2] == 0x48 && data[tl + 3] == 0x89 && data[tl + 4] == 0xC8 && data[tl + 5] == 0xC3)
+        {
+            Array.Copy(data, tl, data, st, 6);
+            exp = true;
+        }
+        if (exp) done |= 4;
+        return " gate=" + done;
+    }
+
+    private static List<Section> ParseSections(byte[] data)
     {
         uint pe = BitConverter.ToUInt32(data, 0x3C);
         int coff = (int)pe + 4;
         int nsec = BitConverter.ToUInt16(data, coff + 2);
         int optsize = BitConverter.ToUInt16(data, coff + 16);
         int opt = coff + 20;
-        ushort magic = BitConverter.ToUInt16(data, opt);
-        int dd = opt + (magic == 0x10B ? 96 : 112);
-        uint resRva = BitConverter.ToUInt32(data, dd + 16);
-
         List<Section> secs = new List<Section>();
         int so = opt + optsize;
         for (int i = 0; i < nsec; i++)
@@ -313,51 +351,68 @@ public static class PhoenixPatcher
             s.RawPtr = BitConverter.ToUInt32(data, o + 20);
             secs.Add(s);
         }
+        return secs;
+    }
 
-        int resOff = RvaToOff(secs, resRva);
-        if (resOff < 0) throw new Exception("resource section not found");
+    private static string PatchData(byte[] data, string hex, string newAumid, string oldAumid)
+    {
+        uint pe = BitConverter.ToUInt32(data, 0x3C);
+        int coff = (int)pe + 4;
+        int optsize = BitConverter.ToUInt16(data, coff + 16);
+        int opt = coff + 20;
+        ushort magic = BitConverter.ToUInt16(data, opt);
+        int dd = opt + (magic == 0x10B ? 96 : 112);
+        uint resRva = BitConverter.ToUInt32(data, dd + 16);
 
-        List<Entry> entries = new List<Entry>();
-        Walk(data, resOff, 0, new List<uint>(), entries, secs);
+        List<Section> secs = ParseSections(data);
 
-        Dictionary<uint, int> newSizes = new Dictionary<uint, int>();
         int patchedIcons = 0;
         int skipped = 0;
-
-        foreach (Entry e in entries)
+        if (!string.IsNullOrEmpty(hex))
         {
-            if (e.IsGroup) continue;
-            if (e.DataOff < 0 || e.Size < 8) continue;
-            if (!IsPng(data, e.DataOff)) continue;
-            byte[] newPng = RecolorPng(data, e.DataOff, e.Size, hex);
-            if (newPng == null) { skipped++; continue; }
-            if (newPng.Length <= e.Size)
-            {
-                Array.Clear(data, e.DataOff, e.Size);
-                Array.Copy(newPng, 0, data, e.DataOff, newPng.Length);
-                WriteU32(data, e.LeafOff + 4, (uint)newPng.Length);
-                newSizes[e.Id] = newPng.Length;
-                patchedIcons++;
-            }
-            else
-            {
-                skipped++;
-            }
-        }
+            int resOff = RvaToOff(secs, resRva);
+            if (resOff < 0) throw new Exception("resource section not found");
 
-        foreach (Entry e in entries)
-        {
-            if (!e.IsGroup) continue;
-            if (e.DataOff < 0 || e.Size < 6) continue;
-            int count = BitConverter.ToUInt16(data, e.DataOff + 4);
-            for (int i = 0; i < count; i++)
+            List<Entry> entries = new List<Entry>();
+            Walk(data, resOff, 0, new List<uint>(), entries, secs);
+
+            Dictionary<uint, int> newSizes = new Dictionary<uint, int>();
+
+            foreach (Entry e in entries)
             {
-                int eo = e.DataOff + 6 + i * 14;
-                if (eo + 14 > e.DataOff + e.Size) break;
-                ushort nid = BitConverter.ToUInt16(data, eo + 12);
-                int len;
-                if (newSizes.TryGetValue((uint)nid, out len))
-                    WriteU32(data, eo + 8, (uint)len);
+                if (e.IsGroup) continue;
+                if (e.DataOff < 0 || e.Size < 8) continue;
+                if (!IsPng(data, e.DataOff)) continue;
+                byte[] newPng = RecolorPng(data, e.DataOff, e.Size, hex);
+                if (newPng == null) { skipped++; continue; }
+                if (newPng.Length <= e.Size)
+                {
+                    Array.Clear(data, e.DataOff, e.Size);
+                    Array.Copy(newPng, 0, data, e.DataOff, newPng.Length);
+                    WriteU32(data, e.LeafOff + 4, (uint)newPng.Length);
+                    newSizes[e.Id] = newPng.Length;
+                    patchedIcons++;
+                }
+                else
+                {
+                    skipped++;
+                }
+            }
+
+            foreach (Entry e in entries)
+            {
+                if (!e.IsGroup) continue;
+                if (e.DataOff < 0 || e.Size < 6) continue;
+                int count = BitConverter.ToUInt16(data, e.DataOff + 4);
+                for (int i = 0; i < count; i++)
+                {
+                    int eo = e.DataOff + 6 + i * 14;
+                    if (eo + 14 > e.DataOff + e.Size) break;
+                    ushort nid = BitConverter.ToUInt16(data, eo + 12);
+                    int len;
+                    if (newSizes.TryGetValue((uint)nid, out len))
+                        WriteU32(data, eo + 8, (uint)len);
+                }
             }
         }
 
@@ -383,7 +438,8 @@ public static class PhoenixPatcher
             }
         }
 
-        return string.Format("icons={0} skipped={1} aumid={2}", patchedIcons, skipped, aumidCount);
+        string gate = ApplyGate(data, secs);
+        return string.Format("icons={0} skipped={1} aumid={2}{3}", patchedIcons, skipped, aumidCount, gate);
     }
 
     private static void WriteU32(byte[] data, int off, uint val)
@@ -645,7 +701,7 @@ exit /b 0
 set "LOCALAPPDATA=%~dp0Local"
 set "APPDATA=%~dp0Roaming"
 set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
-start "" "%~sdp0Local\Sunbird\sunbird.exe"
+start "" "%~sdp0Local\DiscordPhoenix\app\Discord.exe"
 exit /b 0
 '@
 
@@ -666,8 +722,35 @@ exit /b 0
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $aria) -Force
         Add-ELog 'Downloading aria2c download engine...'
         try {
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/aria2c.exe' -OutFile $aria -UseBasicParsing -TimeoutSec 120
+            $url = 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/aria2c.exe'
+            $total = 5649408
+            $wc = New-Object System.Net.WebClient
+            try { $wc.Headers.Add('User-Agent', 'Mozilla/5.0') } catch {}
+            $wc.DownloadFileAsync([Uri]$url, $aria)
+            $last = [DateTime]::Now
+            $lastSize = 0
+            $deadline = [DateTime]::Now.AddSeconds(180)
+            while ($wc.IsBusy) {
+                Start-Sleep -Milliseconds 300
+                if (([DateTime]::Now - $last).TotalSeconds -ge 2) {
+                    $size = 0
+                    if (Test-Path $aria) { $size = (Get-Item $aria).Length }
+                    $now = [DateTime]::Now
+                    $secs = ($now - $last).TotalSeconds
+                    $speed = if ($secs -gt 0) { ($size - $lastSize) / 1MB / $secs } else { 0 }
+                    $pct = [Math]::Min(100, [Math]::Round($size * 100 / $total))
+                    $eta = if ($speed -gt 0 -and $total -gt $size) { [Math]::Round(($total - $size) / 1MB / $speed) } else { 0 }
+                    Add-ELog ("aria2c: {0:N1}/{1:N1} MB ({2}%) - ETA {3}s" -f ($size / 1MB), ($total / 1MB), $pct, $eta)
+                    $last = $now
+                    $lastSize = $size
+                }
+                if ([DateTime]::Now -gt $deadline) {
+                    try { $wc.CancelAsync() } catch {}
+                    break
+                }
+            }
+            try { $wc.Dispose() } catch {}
+            if (-not (Test-Path $aria) -or ((Get-Item $aria).Length -lt 1000000)) { return $null }
             if ((Get-FileHash -LiteralPath $aria -Algorithm SHA256).Hash.ToUpper() -ne $expected) {
                 Remove-Item -LiteralPath $aria -Force -ErrorAction SilentlyContinue
                 return $null
@@ -779,7 +862,11 @@ exit /b 0
             }
         } catch {}
         Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+        for ($i = 0; $i -lt 6; $i++) {
+            if (-not (Test-Path -LiteralPath $path)) { return }
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 300
+        }
     }
 
 
@@ -994,12 +1081,33 @@ exit /b 0
         return $null
     }
 
+    function Get-BaseAumid {
+        $m = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\aumid.txt'
+        if (Test-Path -LiteralPath $m) {
+            $s = Get-Content -LiteralPath $m -Raw -ErrorAction SilentlyContinue
+            if ($s) { $s = $s.Trim(); if ($s.Length -eq 22) { return $s } }
+        }
+        return 'com.discord.libdiscord'
+    }
+
+    function Set-BaseReadyAumid {
+        if ((Get-BaseAumid) -eq 'com.discord.phoenixbse') { return }
+        $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
+        if (-not (Test-Path -LiteralPath $baseExe)) { return }
+        try { $null = [PhoenixPatcher]::Patch($baseExe, $null, 'com.discord.phoenixbse', 'com.discord.libdiscord') } catch {}
+        try {
+            $marker = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\aumid.txt'
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force
+            Set-Content -LiteralPath $marker -Value 'com.discord.phoenixbse' -Encoding ASCII -NoNewline
+        } catch {}
+    }
+
     function Ensure-Base {
         if ($sync.BaseChecked) { return }
         $sync.BaseChecked = $true
         $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
-        $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
-        if ((Test-Path (Join-Path $baseApp 'Discord.exe')) -and (Test-Path (Join-Path $baseSun 'sunbird.exe'))) {
+        if (Test-Path (Join-Path $baseApp 'Discord.exe')) {
+            Set-BaseReadyAumid
             if ($sync.Action -eq 'PrepareBase') { Add-ELog $sync.Lang.BaseReady }
             return
         }
@@ -1020,15 +1128,13 @@ exit /b 0
                 $v = $Variants | Where-Object { $_.Slug -eq $src.Name } | Select-Object -First 1
                 Add-ELog ('Restoring the base from ' + $src.Name + '...')
                 $srcApp = Join-Path $src.FullName 'Local\DiscordPhoenix\app'
-                $srcSun = Join-Path $src.FullName 'Local\Sunbird'
-                $null = New-Item -ItemType Directory -Path $baseApp, $baseSun -Force
+                $null = New-Item -ItemType Directory -Path $baseApp -Force
                 Copy-Tree $srcApp $baseApp
-                Copy-Tree $srcSun $baseSun
                 if ($v) {
                     try { $null = [PhoenixPatcher]::Patch((Join-Path $baseApp 'Discord.exe'), $v.Hex, 'com.discord.libdiscord', $v.Id) } catch {}
                 }
                 if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) { throw $sync.Lang.NoBase }
-                if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
+                Set-BaseReadyAumid
                 Add-ELog ($sync.Lang.BaseReady + ' (' + [Math]::Round(((Get-Date) - $baseStart).TotalSeconds) + 's)')
                 return
             }
@@ -1088,14 +1194,30 @@ exit /b 0
                 if (-not $ok) { throw 'Discord Phoenix client download failed' }
                 Add-ELog 'Discord Phoenix client downloaded'
             }
+            $baseExe = Join-Path $baseApp 'Discord.exe'
+            $holdExe = Join-Path $baseApp 'Discord.exe.setup-hold'
+            try { Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\aumid.txt') -Force -ErrorAction SilentlyContinue } catch {}
             $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru -WindowStyle Hidden
             $last = [DateTime]::Now
             while (-not $proc.HasExited) {
-                Start-Sleep -Seconds 1
+                try {
+                    if ((Test-Path $baseExe) -and -not (Test-Path $holdExe)) {
+                        if ((Get-Item $baseExe).Length -gt 100MB) {
+                            Move-Item -LiteralPath $baseExe -Destination $holdExe -Force -ErrorAction Stop
+                        }
+                    }
+                } catch {}
+                try {
+                    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+                } catch {}
+                Start-Sleep -Milliseconds 50
                 if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
                     Add-ELog $sync.Lang.WaitingBase
                     $last = [DateTime]::Now
                 }
+            }
+            if (Test-Path $holdExe) {
+                Move-Item -LiteralPath $holdExe -Destination $baseExe -Force -ErrorAction SilentlyContinue
             }
             $grace = [DateTime]::Now.AddMinutes(5)
             while ([DateTime]::Now -lt $grace) {
@@ -1109,23 +1231,14 @@ exit /b 0
                 }
                 throw $sync.Lang.NoBase
             }
-            for ($i = 0; $i -lt 24; $i++) {
-                $apps = @(Get-Process Discord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) })
-                if ($apps.Count -gt 0) { $apps | Stop-Process -Force -ErrorAction SilentlyContinue; break }
-                Start-Sleep -Milliseconds 250
+            for ($i = 0; $i -lt 40; $i++) {
+                try {
+                    $apps = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) })
+                    foreach ($a in $apps) { Stop-Process -Id $a.ProcessId -Force -ErrorAction SilentlyContinue }
+                } catch {}
+                Start-Sleep -Milliseconds 50
             }
-            if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) {
-                Add-ELog 'Installing the Sunbird loader...'
-                $null = New-Item -ItemType Directory -Path $baseSun -Force
-                $ProgressPreference = 'SilentlyContinue'
-                Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix-inject.exe' -OutFile (Join-Path $baseSun 'sunbird.exe') -UseBasicParsing -TimeoutSec 120
-                Set-Content -LiteralPath (Join-Path $baseSun 'launcher.conf') -Value ("auto_update=false`r`nhide_tray=true`r`n") -Encoding ASCII
-                Set-Content -LiteralPath (Join-Path $baseSun 'version.txt') -Value '2026.12.06.1934-bb475f2' -Encoding ASCII
-            }
-            if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
-            try {
-                Get-Process Discord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
-            } catch {}
+            Set-BaseReadyAumid
             Add-ELog ($sync.Lang.BaseReady + ' (' + [Math]::Round(((Get-Date) - $baseStart).TotalSeconds) + 's)')
         } finally {
             try { [WindowHider]::Stop() } catch {}
@@ -1138,13 +1251,14 @@ exit /b 0
             Ensure-Phoenix $v
             return
         }
+        $oldAumid = Get-BaseAumid
         if (Test-Path (Join-Path $vroot 'launcher.cmd')) {
             try { Set-Content -LiteralPath (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII -ErrorAction Stop } catch {}
             try { Set-Content -LiteralPath (Join-Path $vroot 'launcher-mods.cmd') -Value $ModsCmd -Encoding ASCII -ErrorAction Stop } catch {}
             try {
                 $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
                 $appExe = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
-                if (Test-Path $baseExe) { $null = [PhoenixPatcher]::PatchCopy($baseExe, $appExe, $v.Hex, $v.Id, $null) }
+                if (Test-Path $baseExe) { $null = [PhoenixPatcher]::PatchCopy($baseExe, $appExe, $v.Hex, $v.Id, $oldAumid) }
             } catch {}
             try { New-VShortcut $v } catch {}
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
@@ -1153,35 +1267,21 @@ exit /b 0
 
         Ensure-Base
         $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
-        $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
         if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) { throw $sync.Lang.NoBase }
-        if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
 
         $local = Join-Path $vroot 'Local'
         $app = Join-Path $local 'DiscordPhoenix\app'
-        $sun = Join-Path $local 'Sunbird'
         $roam = Join-Path $vroot 'Roaming'
-        $null = New-Item -ItemType Directory -Path $app, $sun, $roam -Force
+        $null = New-Item -ItemType Directory -Path $app, $roam -Force
 
         Add-ELog ($sync.Lang.Copying + ' ' + $v.Short)
         Copy-Tree $baseApp $app -SkipExe
-        Copy-Tree $baseSun $sun
-
-        $custom = Get-CustomLoader
-        if ($custom) {
-            Copy-Item -LiteralPath $custom -Destination (Join-Path $sun 'phoenix.dll') -Force
-            $conf = @('auto_update=false', 'hide_tray=true') -join "`r`n"
-            Set-Content -LiteralPath (Join-Path $sun 'launcher.conf') -Value $conf -Encoding ASCII
-            Add-ELog $sync.Lang.CustomLoader
-        } else {
-            Add-ELog $sync.Lang.CustomLoaderMissing
-        }
 
         Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII
         Set-Content -Path (Join-Path $vroot 'launcher-mods.cmd') -Value $ModsCmd -Encoding ASCII
 
         Add-ELog ($sync.Lang.Patching + ' ' + $v.Short)
-        $res = [PhoenixPatcher]::PatchCopy((Join-Path $baseApp 'Discord.exe'), (Join-Path $app 'Discord.exe'), $v.Hex, $v.Id, $null)
+        $res = [PhoenixPatcher]::PatchCopy((Join-Path $baseApp 'Discord.exe'), (Join-Path $app 'Discord.exe'), $v.Hex, $v.Id, $oldAumid)
         Add-ELog ("  " + $res)
 
         Add-ELog ($sync.Lang.Shortcut + ' ' + $v.Short)
@@ -1217,6 +1317,21 @@ exit /b 0
 
     try {
         if (-not $sync.Root) { throw 'no root' }
+        if ($sync.Action -eq 'RemoveBase') {
+            Add-ELog 'Removing the base files...'
+            $rootDir = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'
+            $sunDir = Join-Path $env:LOCALAPPDATA 'Sunbird'
+            try {
+                Get-Process Discord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($rootDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+            } catch {}
+            Start-Sleep -Milliseconds 500
+            try { Remove-LongTree $rootDir } catch {}
+            try { Remove-LongTree $sunDir } catch {}
+            Remove-Item -LiteralPath (Join-Path $env:TEMP 'windows-x64-setup.exe') -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $env:TEMP 'DiscordPhoenixSetup.exe') -Force -ErrorAction SilentlyContinue
+            Add-ELog 'Base files removed'
+            return
+        }
         if ($sync.Action -eq 'PrepareBase') {
             if (-not $sync.SkipExclusions) { $null = Ensure-DefenderExclusions $sync.Root }
             Ensure-Base
@@ -1227,6 +1342,7 @@ exit /b 0
         }
         $targets = @($sync.Variants | Where-Object { $sync.Slugs -contains $_.Slug })
         $sync.Total = $targets.Count
+        $sync.BatchStart = Get-Date
         if ($sync.Total -eq 0) { throw $sync.Lang.SelectOne }
         foreach ($v in $targets) {
             try {
@@ -1236,6 +1352,16 @@ exit /b 0
                 Add-ELog ([string]::Format($sync.Lang.ErrorVariant, $v.Short, $_.Exception.Message))
             }
             $sync.Progress = $sync.Progress + 1
+            try {
+                if (-not $sync.BatchStart) { $sync.BatchStart = $sync.BatchStart }
+                if ($sync.Total -gt 0) {
+                    if (-not $sync.BatchStart) { $sync.BatchStart = (Get-Date).AddSeconds(-1) }
+                    $elapsed = ((Get-Date) - $sync.BatchStart).TotalSeconds
+                    $eta = 0
+                    if ($sync.Progress -gt 0) { $eta = [Math]::Round(($elapsed / $sync.Progress) * ($sync.Total - $sync.Progress)) }
+                    Add-ELog ([string]::Format('Progress {0}/{1} - remaining ~{2}s', $sync.Progress, $sync.Total, $eta))
+                }
+            } catch {}
         }
     } catch {
         $sync.Error = $_.Exception.Message
@@ -1780,6 +1906,28 @@ if ($sysIssues.Count -gt 0) {
         [System.Windows.MessageBox]::Show($sysMsg, 'Discord Phoenix', 'OK', 'Warning') | Out-Null
     } catch { Write-Host $sysMsg }
     exit 1
+}
+
+if ($RemoveBase) {
+    if (-not $Root) { $Root = Get-DefaultRoot }
+    $sync = [hashtable]::Synchronized(@{
+        Root = $Root
+        Action = 'RemoveBase'
+        Slugs = @()
+        Variants = $Variants
+        Lang = $Lang['TH']
+        Logs = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        Done = $false
+        Error = $null
+        Progress = 0
+        Total = 0
+        PatcherCs = $PatcherCs
+        ScriptRoot = $PSScriptRoot
+        BaseChecked = $false
+        SkipExclusions = $true
+    })
+    & $EngineBlock $sync
+    if ($sync.Error) { exit 1 } else { exit 0 }
 }
 
 if ($PrepareBase) {
