@@ -636,7 +636,16 @@ $EngineBlock = {
 set "LOCALAPPDATA=%~dp0Local"
 set "APPDATA=%~dp0Roaming"
 set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
-start "" "%~sdp0Local\Sunbird\sunbird.exe" --no-runtime
+start "" "%~sdp0Local\DiscordPhoenix\app\Discord.exe"
+exit /b 0
+'@
+
+    $ModsCmd = @'
+@echo off
+set "LOCALAPPDATA=%~dp0Local"
+set "APPDATA=%~dp0Roaming"
+set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
+start "" "%~sdp0Local\Sunbird\sunbird.exe"
 exit /b 0
 '@
 
@@ -775,14 +784,27 @@ exit /b 0
 
 
     function Get-ShortcutName($v) {
-        if ($v.Slug -eq 'phoenix') { return 'Discord Phoenix (Custom).lnk' }
         return ('Discord ' + $v.Short + '.lnk')
     }
 
     function New-VShortcut($v) {
         $vroot = Get-VRoot $v.Slug
         $app = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
-        $launcher = Join-Path $vroot 'launcher.cmd'
+        $local = Join-Path $vroot 'Local'
+        $roam = Join-Path $vroot 'Roaming'
+        $data = Join-Path $vroot 'Local\DiscordPhoenix'
+        $launchDir = Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers'
+        $null = New-Item -ItemType Directory -Path $launchDir -Force
+        $vbs = Join-Path $launchDir ($v.Slug + '.vbs')
+        $vbsLines = @(
+            'Set sh = CreateObject("WScript.Shell")',
+            ('sh.Environment("PROCESS")("LOCALAPPDATA") = "' + $local + '"'),
+            ('sh.Environment("PROCESS")("APPDATA") = "' + $roam + '"'),
+            ('sh.Environment("PROCESS")("LIBDISCORD_DATA_DIR") = "' + $data + '"'),
+            ('sh.CurrentDirectory = "' + $vroot + '"'),
+            ('sh.Run """' + $app + '""", 1, False')
+        )
+        Set-Content -LiteralPath $vbs -Value $vbsLines -Encoding Unicode
         $ws = New-Object -ComObject WScript.Shell
         $desktop = [Environment]::GetFolderPath('Desktop')
         $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
@@ -791,11 +813,12 @@ exit /b 0
             if (-not (Test-Path $dir)) { continue }
             $lnk = Join-Path $dir $name
             $s = $ws.CreateShortcut($lnk)
-            $s.TargetPath = $launcher
-            $s.WorkingDirectory = $vroot
+            $s.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+            $s.Arguments = '"' + $vbs + '"'
+            $s.WorkingDirectory = $launchDir
             $s.IconLocation = $app + ',0'
             $s.Description = $v.Name
-            $s.WindowStyle = 7
+            $s.WindowStyle = 1
             $s.Save()
         }
     }
@@ -1117,6 +1140,7 @@ exit /b 0
         }
         if (Test-Path (Join-Path $vroot 'launcher.cmd')) {
             try { Set-Content -LiteralPath (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII -ErrorAction Stop } catch {}
+            try { Set-Content -LiteralPath (Join-Path $vroot 'launcher-mods.cmd') -Value $ModsCmd -Encoding ASCII -ErrorAction Stop } catch {}
             try {
                 $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
                 $appExe = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
@@ -1154,6 +1178,7 @@ exit /b 0
         }
 
         Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII
+        Set-Content -Path (Join-Path $vroot 'launcher-mods.cmd') -Value $ModsCmd -Encoding ASCII
 
         Add-ELog ($sync.Lang.Patching + ' ' + $v.Short)
         $res = [PhoenixPatcher]::PatchCopy((Join-Path $baseApp 'Discord.exe'), (Join-Path $app 'Discord.exe'), $v.Hex, $v.Id, $null)
@@ -1185,6 +1210,8 @@ exit /b 0
             $lnk = Join-Path $dir $name
             if (Test-Path $lnk) { Remove-Item $lnk -Force -ErrorAction SilentlyContinue }
         }
+        $vbs = Join-Path (Join-Path $env:LOCALAPPDATA 'phwyverysad\launchers') ($v.Slug + '.vbs')
+        Remove-Item -LiteralPath $vbs -Force -ErrorAction SilentlyContinue
         Add-ELog ([string]::Format($sync.Lang.Removed, $v.Short))
     }
 

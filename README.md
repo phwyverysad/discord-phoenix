@@ -62,10 +62,12 @@ so the official setup cannot delete them.
 
 ## Fast launch
 
-Every variant's `launcher.cmd` starts the Sunbird loader with `--no-runtime`. The Discord
-window opens in about a second instead of waiting for the plugin runtime; the loader and
-`phoenix.dll` are still injected, but Sunbird plugins/settings are not loaded in this mode.
-Reinstalling an existing variant rewrites its launcher to the fast form.
+Each variant's shortcut (`Discord Phoenix`, `Discord Titan`, ...) runs a small VBS launcher in
+`%LOCALAPPDATA%\phwyverysad\launchers` that starts Discord directly with the variant's own
+data folders. The window opens in about 0.4 seconds. The Sunbird plugin runtime is skipped in
+this mode; run `launcher-mods.cmd` inside the variant folder to start with Sunbird plugins.
+The shortcut target is outside the variant root, so the official base setup cannot delete the
+variants through the shared shortcut.
 
 ## Base files
 
