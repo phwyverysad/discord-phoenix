@@ -200,71 +200,116 @@ exit /b 0
     function Invoke-AriaDownload([string]$aria, [string]$dest, [string]$expected, [string[]]$urls, [long]$totalBytes = 0) {
         $dir = Split-Path -Parent $dest
         $name = Split-Path -Leaf $dest
-        $ariaArgs = @(
-            '-x', '16', '-s', '32', '-k', '1M',
-            '--max-connection-per-server=16',
-            '--file-allocation=none',
-            '--continue=true',
-            '--allow-overwrite=true',
-            '--auto-file-renaming=false',
-            '--max-tries=5',
-            '--retry-wait=2',
-            '--timeout=60',
-            '--connect-timeout=30',
-            '--disk-cache=64M',
-            '--summary-interval=0',
-            '--console-log-level=warn',
-            '--user-agent=Mozilla/5.0',
-            '--dir', $dir,
-            '--out', $name,
-            ('--checksum=sha-256=' + $expected.ToLower())
-        ) + $urls
-        $argline = ($ariaArgs | ForEach-Object { $a = [string]$_; if ($a -match '\s') { '"' + $a + '"' } else { $a } }) -join ' '
-        try {
-            $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = $aria
-            $psi.Arguments = $argline
-            $psi.UseShellExecute = $false
-            $psi.CreateNoWindow = $true
-            $psi.WindowStyle = 'Hidden'
-            $psi.RedirectStandardOutput = $true
-            $psi.RedirectStandardError = $true
-            $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-            $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
-            $p = New-Object System.Diagnostics.Process
-            $p.StartInfo = $psi
-            $p.Start() | Out-Null
-            $p.BeginOutputReadLine()
-            $p.BeginErrorReadLine()
-        } catch {
-            Add-ELog ('aria2 start failed: ' + $_.Exception.Message)
-            return $false
+        $expectedUpper = $expected.ToUpper()
+        $attempts = @(
+            @{ X = '16'; S = '32'; K = '1M'; CPS = '16'; Urls = $urls },
+            @{ X = '4'; S = '4'; K = '1M'; CPS = '4'; Urls = @($urls[0]) }
+        )
+        if ($urls.Count -gt 1) {
+            $attempts += @{ X = '4'; S = '4'; K = '1M'; CPS = '4'; Urls = @($urls[1]) }
         }
-        $last = [DateTime]::Now
-        $lastSize = 0
-        while (-not $p.HasExited) {
-            Start-Sleep -Seconds 1
-            if (([DateTime]::Now - $last).TotalSeconds -ge 5) {
+        foreach ($attempt in $attempts) {
+            $ariaArgs = @(
+                '-x', $attempt.X, '-s', $attempt.S, '-k', $attempt.K,
+                ('--max-connection-per-server=' + $attempt.CPS),
+                '--file-allocation=none',
+                '--continue=true',
+                '--allow-overwrite=true',
+                '--auto-file-renaming=false',
+                '--max-tries=3',
+                '--retry-wait=2',
+                '--timeout=30',
+                '--connect-timeout=20',
+                '--lowest-speed-limit=8K',
+                '--disk-cache=64M',
+                '--summary-interval=0',
+                '--console-log-level=warn',
+                '--user-agent=Mozilla/5.0',
+                '--dir', $dir,
+                '--out', $name,
+                ('--checksum=sha-256=' + $expected.ToLower())
+            ) + $attempt.Urls
+            $argline = ($ariaArgs | ForEach-Object { $a = [string]$_; if ($a -match '\s') { '"' + $a + '"' } else { $a } }) -join ' '
+            $p = $null
+            try {
+                $psi = New-Object System.Diagnostics.ProcessStartInfo
+                $psi.FileName = $aria
+                $psi.Arguments = $argline
+                $psi.UseShellExecute = $false
+                $psi.CreateNoWindow = $true
+                $psi.WindowStyle = 'Hidden'
+                $psi.RedirectStandardOutput = $true
+                $psi.RedirectStandardError = $true
+                $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+                $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+                $p = New-Object System.Diagnostics.Process
+                $p.StartInfo = $psi
+                $p.Start() | Out-Null
+                $p.BeginOutputReadLine()
+                $p.BeginErrorReadLine()
+            } catch {
+                Add-ELog ('aria2 start failed: ' + $_.Exception.Message)
+                return $false
+            }
+            $start = [DateTime]::Now
+            $lastLog = $start
+            $lastSize = 0
+            $lastGrowth = $start
+            $lastLoggedSize = -1
+            $stopped = $false
+            while (-not $p.HasExited) {
+                Start-Sleep -Seconds 1
                 $size = 0
-                if (Test-Path $dest) { $size = (Get-Item $dest).Length }
+                if (Test-Path -LiteralPath $dest) { $size = (Get-Item -LiteralPath $dest).Length }
                 $now = [DateTime]::Now
-                $secs = ($now - $last).TotalSeconds
-                $speed = if ($secs -gt 0) { ($size - $lastSize) / 1MB / $secs } else { 0 }
-                if ($totalBytes -gt 0) {
-                    $pct = [Math]::Min(100, [Math]::Round($size * 100 / $totalBytes))
-                    $eta = if ($speed -gt 0 -and $totalBytes -gt $size) { [Math]::Round(($totalBytes - $size) / 1MB / $speed) } else { 0 }
-                    Add-ELog ("aria2: {0:N0}/{1:N0} MB ({2}%) - {3:N1} MB/s - ETA {4}s" -f [Math]::Round($size / 1MB), [Math]::Round($totalBytes / 1MB), $pct, $speed, $eta)
-                } else {
-                    Add-ELog ("aria2: {0:N0} MB - {1:N1} MB/s" -f [Math]::Round($size / 1MB), $speed)
+                if ($size -gt $lastSize) {
+                    $lastSize = $size
+                    $lastGrowth = $now
                 }
-                $last = $now
-                $lastSize = $size
+                if (($now - $lastGrowth).TotalSeconds -ge 30 -and ($now - $start).TotalSeconds -ge 20) {
+                    Add-ELog ('aria2: stalled at {0:N0} MB - trying another connection' -f [Math]::Round($size / 1MB))
+                    try { $p.Kill() } catch {}
+                    $stopped = $true
+                    break
+                }
+                if (($now - $start).TotalSeconds -ge 1800) {
+                    Add-ELog 'aria2: download timeout - trying another connection'
+                    try { $p.Kill() } catch {}
+                    $stopped = $true
+                    break
+                }
+                if (($now - $lastLog).TotalSeconds -ge 5) {
+                    if ($size -ne $lastLoggedSize) {
+                        $secs = ($now - $lastLog).TotalSeconds
+                        $speed = if ($secs -gt 0) { ($size - $lastLoggedSize) / 1MB / $secs } else { 0 }
+                        if ($totalBytes -gt 0) {
+                            $pct = [Math]::Min(100, [Math]::Round($size * 100 / $totalBytes))
+                            $eta = if ($speed -ge 0.1 -and $totalBytes -gt $size) { [Math]::Round(($totalBytes - $size) / 1MB / $speed) } else { 0 }
+                            Add-ELog ("aria2: {0:N0}/{1:N0} MB ({2}%) - {3:N1} MB/s - ETA {4}s" -f [Math]::Round($size / 1MB), [Math]::Round($totalBytes / 1MB), $pct, $speed, $eta)
+                        } else {
+                            Add-ELog ("aria2: {0:N0} MB - {1:N1} MB/s" -f [Math]::Round($size / 1MB), $speed)
+                        }
+                        $lastLoggedSize = $size
+                    }
+                    $lastLog = $now
+                }
+            }
+            if ($stopped) { continue }
+            $ok = $false
+            if (Test-Path -LiteralPath $dest) {
+                try { $ok = ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToUpper() -eq $expectedUpper) } catch {}
+            }
+            if ($ok) { return $true }
+            $complete = $false
+            if ($totalBytes -gt 0 -and (Test-Path -LiteralPath $dest)) {
+                $complete = ((Get-Item -LiteralPath $dest).Length -ge $totalBytes)
+            }
+            if ($p.ExitCode -eq 0 -or $complete) {
+                Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath ($dest + '.aria2') -Force -ErrorAction SilentlyContinue
             }
         }
-        if ($p.ExitCode -ne 0) { return $false }
-        try {
-            return ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToUpper() -eq $expected)
-        } catch { return $false }
+        return $false
     }
 
     function Copy-Tree([string]$src, [string]$dst, [switch]$SkipExe) {
@@ -671,12 +716,28 @@ exit /b 0
                 )
                 if ($aria) { $ok = Invoke-AriaDownload $aria $payload $expected $sources $payloadSize }
                 if (-not $ok) {
+                    Remove-Item -LiteralPath $payload -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath ($payload + '.aria2') -Force -ErrorAction SilentlyContinue
                     $ProgressPreference = 'SilentlyContinue'
                     foreach ($src in $sources) {
                         try {
                             Invoke-WebRequest -Uri $src -OutFile $payload -UseBasicParsing -UserAgent 'Mozilla/5.0' -TimeoutSec 900
                             if ((Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper() -eq $expected) { $ok = $true; break }
                         } catch {}
+                    }
+                }
+                if (-not $ok) {
+                    Add-ELog 'Downloading with BITS...'
+                    Import-Module BitsTransfer -ErrorAction SilentlyContinue
+                    foreach ($src in $sources) {
+                        try {
+                            Remove-Item -LiteralPath $payload -Force -ErrorAction SilentlyContinue
+                            Remove-Item -LiteralPath ($payload + '.aria2') -Force -ErrorAction SilentlyContinue
+                            Start-BitsTransfer -Source $src -Destination $payload -Priority High -Description 'Discord Phoenix base' -ErrorAction Stop
+                            if ((Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper() -eq $expected) { $ok = $true; break }
+                        } catch {
+                            Add-ELog ('BITS failed: ' + $_.Exception.Message)
+                        }
                     }
                 }
                 if (-not $ok) { throw 'Discord Phoenix client download failed' }
