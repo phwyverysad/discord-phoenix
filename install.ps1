@@ -8,6 +8,7 @@ param(
 
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $OutputEncoding = [System.Text.Encoding]::UTF8
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 } catch {}
 
 $ErrorActionPreference = 'Stop'
 
@@ -1306,6 +1307,26 @@ __CARDS__
         $window.Focus()
     })
     [void]$window.ShowDialog()
+}
+
+$sysIssues = @()
+if ([Environment]::OSVersion.Version.Major -lt 10) {
+    $sysIssues += ("ต้องใช้ Windows 10 64-bit ขึ้นไป (เครื่องนี้: " + [Environment]::OSVersion.VersionString + ")")
+}
+if (-not [Environment]::Is64BitOperatingSystem) {
+    $sysIssues += 'ต้องใช้ Windows 64-bit'
+}
+if ($PSVersionTable.PSVersion.Major -lt 5) {
+    $sysIssues += ('ต้องใช้ PowerShell 5.1 ขึ้นไป (เครื่องนี้: ' + $PSVersionTable.PSVersion.ToString() + ')')
+}
+if ($sysIssues.Count -gt 0) {
+    $sysMsg = ($sysIssues -join [Environment]::NewLine)
+    if ($Install -or $Uninstall -or $NoGui) { Write-Host $sysMsg -ForegroundColor Red; exit 1 }
+    try {
+        Add-Type -AssemblyName PresentationFramework
+        [System.Windows.MessageBox]::Show($sysMsg, 'Discord Phoenix', 'OK', 'Warning') | Out-Null
+    } catch { Write-Host $sysMsg }
+    exit 1
 }
 
 if ($Install -or $Uninstall -or $NoGui) {
