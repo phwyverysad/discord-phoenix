@@ -165,6 +165,26 @@ $EngineBlock = {
         return $true
     }
 
+    function Get-CustomLoader {
+        $cache = Join-Path $sync.Root '.cache'
+        $null = New-Item -ItemType Directory -Path $cache -Force
+        $dst = Join-Path $cache 'phoenix-custom.dll'
+        if (Test-Path $dst) {
+            if ((Get-Item $dst).Length -gt 1MB) { return $dst }
+            Remove-Item $dst -Force -ErrorAction SilentlyContinue
+        }
+        $url = 'https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/sunbird/phoenix.dll'
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing -TimeoutSec 120
+            if ((Get-Item $dst).Length -lt 1MB) { throw 'downloaded loader is too small' }
+            return $dst
+        } catch {
+            Add-ELog ('custom loader: ' + $_.Exception.Message)
+            return $null
+        }
+    }
+
     function Install-One($v) {
         $vroot = Get-VRoot $v.Slug
         if ($v.Main) {
@@ -190,6 +210,16 @@ $EngineBlock = {
         Add-ELog ($sync.Lang.Copying + ' ' + $v.Short)
         Copy-Tree $baseApp $app
         Copy-Tree $baseSun $sun
+
+        $custom = Get-CustomLoader
+        if ($custom) {
+            Copy-Item -LiteralPath $custom -Destination (Join-Path $sun 'phoenix.dll') -Force
+            $conf = @('auto_update=false', 'hide_tray=true') -join "`r`n"
+            Set-Content -LiteralPath (Join-Path $sun 'launcher.conf') -Value $conf -Encoding ASCII
+            Add-ELog $sync.Lang.CustomLoader
+        } else {
+            Add-ELog $sync.Lang.CustomLoaderMissing
+        }
 
         $cmd = @'
 @echo off

@@ -39,7 +39,9 @@
     "NoBase": "ไม่พบไฟล์ฐานของ Discord Phoenix",
     "DiskUnit": "GB",
     "DefenderExclusions": "เพิ่ม Defender exclusions แล้ว",
-    "DefenderBlocked": "เพิ่ม Defender exclusions ไม่สำเร็จ (Tamper Protection อาจบล็อก)"
+    "DefenderBlocked": "เพิ่ม Defender exclusions ไม่สำเร็จ (Tamper Protection อาจบล็อก)",
+    "CustomLoader": "ใช้ Sunbird รุ่นซ่อน tray แล้ว",
+    "CustomLoaderMissing": "ดาวน์โหลด Sunbird รุ่นซ่อน tray ไม่ได้ — ใช้ตัวเดิม (ยังมีไอคอน tray)"
   },
   "EN": {
     "WindowTitle": "Discord Phoenix — 12 Variants",
@@ -81,6 +83,8 @@
     "NoBase": "Base Discord Phoenix files not found",
     "DiskUnit": "GB",
     "DefenderExclusions": "Defender exclusions added",
-    "DefenderBlocked": "Could not apply Defender exclusions (Tamper Protection may block it)"
+    "DefenderBlocked": "Could not apply Defender exclusions (Tamper Protection may block it)",
+    "CustomLoader": "Using the Sunbird build with the tray icon hidden",
+    "CustomLoaderMissing": "Could not download the tray-hidden Sunbird build; using the existing loader (tray icon stays)"
   }
 }

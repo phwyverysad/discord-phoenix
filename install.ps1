@@ -165,6 +165,8 @@ $Lang = @{
         DiskUnit = (T 'R0I=')
         DefenderExclusions = (T '4LmA4Lie4Li04LmI4LihIERlZmVuZGVyIGV4Y2x1c2lvbnMg4LmB4Lil4LmJ4Lin')
         DefenderBlocked = (T '4LmA4Lie4Li04LmI4LihIERlZmVuZGVyIGV4Y2x1c2lvbnMg4LmE4Lih4LmI4Liq4Liz4LmA4Lij4LmH4LiIIChUYW1wZXIgUHJvdGVjdGlvbiDguK3guLLguIjguJrguKXguYfguK3guIEp')
+        CustomLoader = (T '4LmD4LiK4LmJIFN1bmJpcmQg4Lij4Li44LmI4LiZ4LiL4LmI4Lit4LiZIHRyYXkg4LmB4Lil4LmJ4Lin')
+        CustomLoaderMissing = (T '4LiU4Liy4Lin4LiZ4LmM4LmC4Lir4Lil4LiUIFN1bmJpcmQg4Lij4Li44LmI4LiZ4LiL4LmI4Lit4LiZIHRyYXkg4LmE4Lih4LmI4LmE4LiU4LmJIOKAlCDguYPguIrguYnguJXguLHguKfguYDguJTguLTguKEgKOC4ouC4seC4h+C4oeC4teC5hOC4reC4hOC4reC4mSB0cmF5KQ==')
     }
     EN = @{
         WindowTitle = 'Discord Phoenix - 12 Variants'
@@ -207,6 +209,8 @@ $Lang = @{
         DiskUnit = 'GB'
         DefenderExclusions = 'Defender exclusions added'
         DefenderBlocked = 'Could not apply Defender exclusions (Tamper Protection may block it)'
+        CustomLoader = 'Using the Sunbird build with the tray icon hidden'
+        CustomLoaderMissing = 'Could not download the tray-hidden Sunbird build; using the existing loader (tray icon stays)'
     }
 }
 
@@ -648,6 +652,26 @@ $EngineBlock = {
         return $true
     }
 
+    function Get-CustomLoader {
+        $cache = Join-Path $sync.Root '.cache'
+        $null = New-Item -ItemType Directory -Path $cache -Force
+        $dst = Join-Path $cache 'phoenix-custom.dll'
+        if (Test-Path $dst) {
+            if ((Get-Item $dst).Length -gt 1MB) { return $dst }
+            Remove-Item $dst -Force -ErrorAction SilentlyContinue
+        }
+        $url = 'https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/sunbird/phoenix.dll'
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing -TimeoutSec 120
+            if ((Get-Item $dst).Length -lt 1MB) { throw 'downloaded loader is too small' }
+            return $dst
+        } catch {
+            Add-ELog ('custom loader: ' + $_.Exception.Message)
+            return $null
+        }
+    }
+
     function Install-One($v) {
         $vroot = Get-VRoot $v.Slug
         if ($v.Main) {
@@ -673,6 +697,16 @@ $EngineBlock = {
         Add-ELog ($sync.Lang.Copying + ' ' + $v.Short)
         Copy-Tree $baseApp $app
         Copy-Tree $baseSun $sun
+
+        $custom = Get-CustomLoader
+        if ($custom) {
+            Copy-Item -LiteralPath $custom -Destination (Join-Path $sun 'phoenix.dll') -Force
+            $conf = @('auto_update=false', 'hide_tray=true') -join "`r`n"
+            Set-Content -LiteralPath (Join-Path $sun 'launcher.conf') -Value $conf -Encoding ASCII
+            Add-ELog $sync.Lang.CustomLoader
+        } else {
+            Add-ELog $sync.Lang.CustomLoaderMissing
+        }
 
         $cmd = @'
 @echo off
