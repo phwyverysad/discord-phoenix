@@ -16,11 +16,28 @@ or download `install.ps1` and run:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
+## Sunbird tray icon hidden
+
+The installer now ships a custom Sunbird loader (`sunbird/phoenix.dll`) that keeps
+Sunbird out of the notification area. DevTools still open with `Ctrl+Shift+X` in
+Discord, or from Discord User Settings → Sunbird → Open DevTools.
+
+To refresh the loader on installations that already exist (close Discord first):
+
+```powershell
+irm https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/sunbird/apply.ps1 | iex
+```
+
+The loader is downloaded once, copied into the base Sunbird folder and every
+`Phoenix12\<slug>\Local\Sunbird` folder, and each `launcher.conf` is written
+with `auto_update=false` and `hide_tray=true`. The previous loader is kept as
+`phoenix.dll.official`.
+
 ## Variants
 
 | # | Name | Color | Hex | App ID |
 |---|------|-------|-----|--------|
-| 1 | Discord Phoenix | Orange | `#FF7A00` | *(main install)* |
+| 1 | Discord Phoenix | Orange | `#FF7A00` | `com.discord.phoenix001` |
 | 2 | Discord Titan | Red | `#FF0000` | `com.discord.phoenix002` |
 | 3 | Discord Hydra | Maroon | `#800000` | `com.discord.phoenix003` |
 | 4 | Discord Valkyrie | Yellow | `#FFFF00` | `com.discord.phoenix004` |
