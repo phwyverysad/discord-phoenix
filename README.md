@@ -22,7 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -LegacyGui
 Download and run:
 
 ```
-https://raw.githubusercontent.com/phwyverysad/discord-phoenix/61fb2487ece7ae3ccd3e8dc6f7bb5809fd7a754e/dist/DiscordPhoenixSetup-v2.exe
+https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup-v2.exe
 ```
 
 The setup is self-contained (about 36 MB): it bundles the Lumen launcher, the Discord
