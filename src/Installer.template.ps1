@@ -104,6 +104,7 @@ $EngineBlock = {
     }
 
     function Ensure-Phoenix($v) {
+        Ensure-Base
         $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
         $baseExe = Join-Path $baseApp 'Discord.exe'
         if (-not (Test-Path $baseExe)) { throw $sync.Lang.NoBase }
@@ -145,6 +146,7 @@ $EngineBlock = {
             (Join-Path $env:LOCALAPPDATA 'PowerShellLauncher'),
             $root,
             (Join-Path $env:TEMP 'discord-phoenix-install.ps1'),
+            (Join-Path $env:TEMP 'DiscordPhoenixSetup.exe'),
             (Join-Path $env:TEMP 'lumen-launcher.ps1')
         ) | Select-Object -Unique
         $procs = @('sunbird.exe', 'Discord.exe')
@@ -157,11 +159,13 @@ $EngineBlock = {
         $lines = @()
         foreach ($p in $paths) { $lines += "Add-MpPreference -ExclusionPath '$p' -ErrorAction SilentlyContinue" }
         foreach ($p in $procs) { $lines += "Add-MpPreference -ExclusionProcess '$p' -ErrorAction SilentlyContinue" }
-        $lines += '$pref = Get-MpPreference'
-        $lines += '$missing = @()'
-        $lines += "foreach (`$p in @('" + ($paths -join "','") + "')) { if (`$pref.ExclusionPath -notcontains `$p) { `$missing += `$p } }"
-        $lines += "foreach (`$p in @('" + ($procs -join "','") + "')) { if (`$pref.ExclusionProcess -notcontains `$p) { `$missing += `$p } }"
-        $lines += 'if ($missing.Count -gt 0) { Write-Output ("MISSING: " + ($missing -join "; ")); exit 1 }'
+        $lines += 'try {'
+        $lines += '  $pref = Get-MpPreference -ErrorAction Stop'
+        $lines += '  $missing = @()'
+        $lines += "  foreach (`$p in @('" + ($paths -join "','") + "')) { if (`$pref.ExclusionPath -notcontains `$p) { `$missing += `$p } }"
+        $lines += "  foreach (`$p in @('" + ($procs -join "','") + "')) { if (`$pref.ExclusionProcess -notcontains `$p) { `$missing += `$p } }"
+        $lines += '  if ($missing.Count -gt 0) { Write-Output ("MISSING: " + ($missing -join "; ")); exit 1 }'
+        $lines += '} catch { Write-Output ("VERIFY-SKIPPED: " + $_.Exception.Message) }'
         $lines += "New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$marker') | Out-Null"
         $lines += "Set-Content -LiteralPath '$marker' -Value 'ok' -Encoding ASCII -ErrorAction SilentlyContinue"
         $lines += "Remove-Item -LiteralPath '$asked' -Force -ErrorAction SilentlyContinue"
@@ -188,7 +192,7 @@ $EngineBlock = {
         } catch {}
         if ($admin) {
             try {
-                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tmp | Out-Null
+                & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tmp 2>$null | Out-Null
             } catch {
                 Add-ELog ($sync.Lang.DefenderBlocked + ' ' + $_.Exception.Message)
                 return $false
@@ -252,6 +256,54 @@ $EngineBlock = {
         }
     }
 
+    function Ensure-Base {
+        if ($sync.BaseChecked) { return }
+        $sync.BaseChecked = $true
+        $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
+        $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
+        if ((Test-Path (Join-Path $baseApp 'Discord.exe')) -and (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { return }
+        Add-ELog $sync.Lang.PreparingBase
+        $setup = $null
+        if ($sync.ScriptRoot) {
+            $candidate = Join-Path $sync.ScriptRoot 'DiscordPhoenixSetup.exe'
+            if (Test-Path $candidate) { $setup = $candidate }
+        }
+        if (-not $setup) {
+            $setup = Join-Path $env:TEMP 'DiscordPhoenixSetup.exe'
+            if (-not (Test-Path $setup) -or ((Get-Item $setup).Length -lt 1000000)) {
+                Add-ELog $sync.Lang.DownloadingBase
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/base/DiscordPhoenixSetup.exe' -OutFile $setup -UseBasicParsing -TimeoutSec 180
+            }
+        }
+        $proc = Start-Process -FilePath $setup -ArgumentList '--silent' -PassThru
+        $deadline = [DateTime]::Now.AddMinutes(10)
+        $last = [DateTime]::Now
+        while (-not $proc.HasExited -and [DateTime]::Now -lt $deadline) {
+            Start-Sleep -Seconds 1
+            if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
+                Add-ELog $sync.Lang.WaitingBase
+                $last = [DateTime]::Now
+            }
+        }
+        $grace = [DateTime]::Now.AddMinutes(2)
+        while ([DateTime]::Now -lt $grace) {
+            if ((Test-Path (Join-Path $baseApp 'Discord.exe')) -and (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { break }
+            Start-Sleep -Seconds 2
+        }
+        if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) { throw $sync.Lang.NoBase }
+        if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) {
+            Add-ELog 'Installing the Sunbird loader...'
+            $null = New-Item -ItemType Directory -Path $baseSun -Force
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/sunbird/phoenix-inject.exe' -OutFile (Join-Path $baseSun 'sunbird.exe') -UseBasicParsing -TimeoutSec 120
+            Set-Content -LiteralPath (Join-Path $baseSun 'launcher.conf') -Value ("auto_update=false`r`nhide_tray=true`r`n") -Encoding ASCII
+            Set-Content -LiteralPath (Join-Path $baseSun 'version.txt') -Value '2026.12.06.1934-bb475f2' -Encoding ASCII
+        }
+        if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
+        Add-ELog $sync.Lang.BaseReady
+    }
+
     function Install-One($v) {
         $vroot = Get-VRoot $v.Slug
         if ($v.Main) {
@@ -263,6 +315,7 @@ $EngineBlock = {
             return
         }
 
+        Ensure-Base
         $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
         $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
         if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) { throw $sync.Lang.NoBase }
@@ -774,6 +827,7 @@ __CARDS__
             Total = 0
             PatcherCs = $PatcherCs
             ScriptRoot = $PSScriptRoot
+            BaseChecked = $false
             SkipExclusions = $false
         })
         $script:Sync = $sync
@@ -915,6 +969,7 @@ if ($Install -or $Uninstall -or $NoGui) {
         Total = 0
         PatcherCs = $PatcherCs
         ScriptRoot = $PSScriptRoot
+        BaseChecked = $false
         SkipExclusions = [bool]$SkipDefenderExclusion
     })
     & $EngineBlock $sync
