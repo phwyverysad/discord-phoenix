@@ -772,16 +772,15 @@ $EngineBlock = {
             }
         }
         $proc = Start-Process -FilePath $setup -ArgumentList '--silent' -PassThru
-        $deadline = [DateTime]::Now.AddMinutes(10)
         $last = [DateTime]::Now
-        while (-not $proc.HasExited -and [DateTime]::Now -lt $deadline) {
+        while (-not $proc.HasExited) {
             Start-Sleep -Seconds 1
             if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
                 Add-ELog $sync.Lang.WaitingBase
                 $last = [DateTime]::Now
             }
         }
-        $grace = [DateTime]::Now.AddMinutes(2)
+        $grace = [DateTime]::Now.AddMinutes(5)
         while ([DateTime]::Now -lt $grace) {
             if ((Test-Path (Join-Path $baseApp 'Discord.exe')) -and (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { break }
             Start-Sleep -Seconds 2
