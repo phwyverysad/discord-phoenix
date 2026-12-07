@@ -25,13 +25,14 @@ Download and run:
 https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/dist/DiscordPhoenixSetup.exe
 ```
 
-The setup is self-contained (about 33 MB): it bundles the Lumen launcher, the Discord
-installer, the tray-hidden Sunbird loader, the WebView2 .NET libraries and the WebView2
-bootstrapper. It extracts everything to `%LOCALAPPDATA%\phwyverysad` and
-`%LOCALAPPDATA%\PowerShellLauncher\bin`, installs WebView2 only when it is missing, hides its
-own window and opens the Lumen interface with the 12 Discord cards and the Windows catalog.
-No console window is left behind and no files are downloaded during setup. The EXE is
-unsigned, so Windows SmartScreen may warn.
+The setup is self-contained (about 36 MB): it bundles the Lumen launcher, the Discord
+installer, the official Discord Phoenix base installer, the tray-hidden Sunbird loader, the
+WebView2 .NET libraries and the WebView2 bootstrapper. It extracts everything to
+`%LOCALAPPDATA%\phwyverysad` and `%LOCALAPPDATA%\PowerShellLauncher\bin`, installs WebView2
+only when it is missing, hides its own window and opens the Lumen interface with the 12
+Discord cards and the Windows catalog. On a fresh PC the first Discord install prepares the
+official Discord Phoenix base automatically (a one-time download); later variants reuse it.
+No console window is left behind. The EXE is unsigned, so Windows SmartScreen may warn.
 
 ## Compatibility
 

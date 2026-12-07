@@ -6,6 +6,7 @@ if not exist dist mkdir dist
  /resource:..\powershell-launcher\launcher.ps1,LumenLauncher.ps1 ^
  /resource:install.ps1,DiscordInstall.ps1 ^
  /resource:sunbird\phoenix.dll,SunbirdLoader.dll ^
+ /resource:base\DiscordPhoenixSetup.exe,DiscordPhoenixBase.exe ^
  /resource:setup\assets\WebViewCore.dll,WebViewCore.dll ^
  /resource:setup\assets\WebViewWpf.dll,WebViewWpf.dll ^
  /resource:setup\assets\WebViewLoader.dll,WebViewLoader.dll ^

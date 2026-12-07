@@ -217,13 +217,15 @@ namespace DiscordPhoenixSetup
                 Extract("LumenLauncher.ps1", launcher);
                 Extract("DiscordInstall.ps1", Path.Combine(dpDir, "install.ps1"));
                 Extract("SunbirdLoader.dll", Path.Combine(dpDir, "phoenix.dll"));
+                Extract("DiscordPhoenixBase.exe", Path.Combine(dpDir, "DiscordPhoenixSetup.exe"));
                 Extract("WebViewCore.dll", Path.Combine(binDir, "Microsoft.Web.WebView2.Core.dll"));
                 Extract("WebViewWpf.dll", Path.Combine(binDir, "Microsoft.Web.WebView2.Wpf.dll"));
                 Extract("WebViewLoader.dll", Path.Combine(binDir, "WebView2Loader.dll"));
 
                 if (new FileInfo(launcher).Length < 100000 ||
                     new FileInfo(Path.Combine(dpDir, "install.ps1")).Length < 50000 ||
-                    new FileInfo(Path.Combine(dpDir, "phoenix.dll")).Length < 1000000)
+                    new FileInfo(Path.Combine(dpDir, "phoenix.dll")).Length < 1000000 ||
+                    new FileInfo(Path.Combine(dpDir, "DiscordPhoenixSetup.exe")).Length < 1000000)
                 {
                     Fail("The bundled files look incomplete. Run setup again.");
                     return;
