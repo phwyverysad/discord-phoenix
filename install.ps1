@@ -271,7 +271,27 @@ public static class PhoenixPatcher
 
     public static string Patch(string path, string hex, string newAumid)
     {
+        return Patch(path, hex, newAumid, null);
+    }
+
+    public static string Patch(string path, string hex, string newAumid, string oldAumid)
+    {
         byte[] data = File.ReadAllBytes(path);
+        string result = PatchData(data, hex, newAumid, oldAumid);
+        File.WriteAllBytes(path, data);
+        return result;
+    }
+
+    public static string PatchCopy(string source, string dest, string hex, string newAumid, string oldAumid)
+    {
+        byte[] data = File.ReadAllBytes(source);
+        string result = PatchData(data, hex, newAumid, oldAumid);
+        File.WriteAllBytes(dest, data);
+        return result;
+    }
+
+    private static string PatchData(byte[] data, string hex, string newAumid, string oldAumid)
+    {
         uint pe = BitConverter.ToUInt32(data, 0x3C);
         int coff = (int)pe + 4;
         int nsec = BitConverter.ToUInt16(data, coff + 2);
@@ -342,9 +362,10 @@ public static class PhoenixPatcher
         }
 
         int aumidCount = 0;
-        if (!string.IsNullOrEmpty(newAumid) && newAumid.Length == OldAumid.Length)
+        string oldId = string.IsNullOrEmpty(oldAumid) ? OldAumid : oldAumid;
+        if (!string.IsNullOrEmpty(newAumid) && newAumid.Length == oldId.Length)
         {
-            byte[] oldB = Encoding.ASCII.GetBytes(OldAumid);
+            byte[] oldB = Encoding.ASCII.GetBytes(oldId);
             byte[] newB = Encoding.ASCII.GetBytes(newAumid);
             for (int i = 0; i <= data.Length - oldB.Length; i++)
             {
@@ -362,7 +383,6 @@ public static class PhoenixPatcher
             }
         }
 
-        File.WriteAllBytes(path, data);
         return string.Format("icons={0} skipped={1} aumid={2}", patchedIcons, skipped, aumidCount);
     }
 
@@ -533,6 +553,75 @@ if (-not ('PhoenixPatcher' -as [type])) {
     Add-Type -TypeDefinition $PatcherCs -ReferencedAssemblies System.Drawing -ErrorAction Stop
 }
 
+$HiderCs = @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class WindowHider {
+    delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptX; public int ptY; }
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] static extern bool GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG lpMsg);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    static string[] _targets = new string[0];
+    static WinEventDelegate _proc;
+    static IntPtr _hook;
+    static uint _threadId;
+    static volatile bool _stop;
+    public static void Start(string[] targets) {
+        if (_hook != IntPtr.Zero) return;
+        _targets = targets ?? new string[0];
+        _stop = false;
+        Thread t = new Thread(Pump);
+        t.IsBackground = true;
+        t.Start();
+    }
+    public static void Stop() {
+        _stop = true;
+        if (_threadId != 0) PostThreadMessage(_threadId, 0x0012, IntPtr.Zero, IntPtr.Zero);
+    }
+    static void Pump() {
+        _threadId = GetCurrentThreadId();
+        _proc = OnEvent;
+        _hook = SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, _proc, 0, 0, 0);
+        MSG msg;
+        while (!_stop && GetMessage(out msg, IntPtr.Zero, 0, 0)) {
+            TranslateMessage(ref msg);
+            DispatchMessage(ref msg);
+        }
+        if (_hook != IntPtr.Zero) { UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
+    }
+    static void OnEvent(IntPtr h, uint e, IntPtr hwnd, int idObj, int idChild, uint thread, uint time) {
+        try {
+            if (hwnd == IntPtr.Zero) return;
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == 0) return;
+            string path = null;
+            try { using (Process p = Process.GetProcessById((int)pid)) { path = p.MainModule.FileName; } } catch { return; }
+            if (path == null) return;
+            foreach (string target in _targets) {
+                if (string.IsNullOrEmpty(target)) continue;
+                if (path.StartsWith(target, StringComparison.OrdinalIgnoreCase) || path.IndexOf(target, StringComparison.OrdinalIgnoreCase) >= 0) {
+                    ShowWindow(hwnd, 0);
+                    return;
+                }
+            }
+        } catch {}
+    }
+}
+'@
+if (-not ('WindowHider' -as [type])) {
+    try { Add-Type -TypeDefinition $HiderCs -ReferencedAssemblies System.Diagnostics -ErrorAction SilentlyContinue } catch {}
+}
+
 function Get-DefaultRoot {
     $short = Join-Path $env:USERPROFILE 'Downloads\71F7~1'
     if (Test-Path $short) { return (Join-Path $short 'Phoenix12') }
@@ -582,10 +671,9 @@ exit /b 0
         }
     }
 
-    function Invoke-AriaDownload([string]$aria, [string]$dest, [string]$expected, [string[]]$urls) {
+    function Invoke-AriaDownload([string]$aria, [string]$dest, [string]$expected, [string[]]$urls, [long]$totalBytes = 0) {
         $dir = Split-Path -Parent $dest
         $name = Split-Path -Leaf $dest
-        $log = Join-Path $env:TEMP ('aria2-' + [Guid]::NewGuid().ToString('N') + '.log')
         $ariaArgs = @(
             '-x', '16', '-s', '32', '-k', '1M',
             '--max-connection-per-server=16',
@@ -598,52 +686,73 @@ exit /b 0
             '--timeout=60',
             '--connect-timeout=30',
             '--disk-cache=64M',
-            '--summary-interval=5',
+            '--summary-interval=0',
             '--console-log-level=warn',
             '--user-agent=Mozilla/5.0',
-            '--dir', ('"' + $dir + '"'),
+            '--dir', $dir,
             '--out', $name,
             ('--checksum=sha-256=' + $expected.ToLower())
         ) + $urls
+        $argline = ($ariaArgs | ForEach-Object { $a = [string]$_; if ($a -match '\s') { '"' + $a + '"' } else { $a } }) -join ' '
         try {
-            $p = Start-Process -FilePath $aria -ArgumentList $ariaArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $aria
+            $psi.Arguments = $argline
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.WindowStyle = 'Hidden'
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+            $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+            $p = New-Object System.Diagnostics.Process
+            $p.StartInfo = $psi
+            $p.Start() | Out-Null
+            $p.BeginOutputReadLine()
+            $p.BeginErrorReadLine()
         } catch {
             Add-ELog ('aria2 start failed: ' + $_.Exception.Message)
             return $false
         }
         $last = [DateTime]::Now
+        $lastSize = 0
         while (-not $p.HasExited) {
             Start-Sleep -Seconds 1
-            if (([DateTime]::Now - $last).TotalSeconds -ge 10) {
-                $mb = 0
-                if (Test-Path $dest) { $mb = [Math]::Round((Get-Item $dest).Length / 1MB) }
-                Add-ELog ("aria2: {0} MB downloaded" -f $mb)
-                $last = [DateTime]::Now
+            if (([DateTime]::Now - $last).TotalSeconds -ge 5) {
+                $size = 0
+                if (Test-Path $dest) { $size = (Get-Item $dest).Length }
+                $now = [DateTime]::Now
+                $secs = ($now - $last).TotalSeconds
+                $speed = if ($secs -gt 0) { ($size - $lastSize) / 1MB / $secs } else { 0 }
+                if ($totalBytes -gt 0) {
+                    $pct = [Math]::Min(100, [Math]::Round($size * 100 / $totalBytes))
+                    $eta = if ($speed -gt 0 -and $totalBytes -gt $size) { [Math]::Round(($totalBytes - $size) / 1MB / $speed) } else { 0 }
+                    Add-ELog ("aria2: {0:N0}/{1:N0} MB ({2}%) - {3:N1} MB/s - ETA {4}s" -f [Math]::Round($size / 1MB), [Math]::Round($totalBytes / 1MB), $pct, $speed, $eta)
+                } else {
+                    Add-ELog ("aria2: {0:N0} MB - {1:N1} MB/s" -f [Math]::Round($size / 1MB), $speed)
+                }
+                $last = $now
+                $lastSize = $size
             }
         }
-        if (Test-Path $log) {
-            Get-Content -LiteralPath $log -Tail 3 -ErrorAction SilentlyContinue | ForEach-Object { Add-ELog ('aria2: ' + $_.Trim()) }
-        }
-        if ($p.ExitCode -ne 0) {
-            if (Test-Path ($log + '.err')) {
-                Get-Content -LiteralPath ($log + '.err') -Tail 3 -ErrorAction SilentlyContinue | ForEach-Object { Add-ELog ('aria2: ' + $_.Trim()) }
-            }
-            return $false
-        }
+        if ($p.ExitCode -ne 0) { return $false }
         try {
             return ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToUpper() -eq $expected)
         } catch { return $false }
     }
 
-    function Copy-Tree([string]$src, [string]$dst) {
+    function Copy-Tree([string]$src, [string]$dst, [switch]$SkipExe) {
         if (-not (Test-Path $src)) { throw "missing: $src" }
         $null = New-Item -ItemType Directory -Path $dst -Force
         $rc = Get-Command robocopy.exe -ErrorAction SilentlyContinue
         if ($rc) {
-            & $rc.Source $src $dst /E /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XF 'Discord.exe.old*' 'sunbird.exe.old*' | Out-Null
+            $xf = @('/XF', 'Discord.exe.old*', 'sunbird.exe.old*')
+            if ($SkipExe) { $xf += 'Discord.exe' }
+            & $rc.Source $src $dst /E /COPY:DAT /R:1 /W:1 /MT:16 /J /NFL /NDL /NJH /NJS /NP @xf | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE): $src" }
         } else {
             Copy-Item (Join-Path $src '*') $dst -Recurse -Force
+            if ($SkipExe) { Remove-Item -LiteralPath (Join-Path $dst 'Discord.exe') -Force -ErrorAction SilentlyContinue }
         }
     }
 
@@ -665,6 +774,11 @@ exit /b 0
     }
 
 
+    function Get-ShortcutName($v) {
+        if ($v.Slug -eq 'phoenix') { return 'Discord Phoenix (Custom).lnk' }
+        return ('Discord ' + $v.Short + '.lnk')
+    }
+
     function New-VShortcut($v) {
         $vroot = Get-VRoot $v.Slug
         $app = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
@@ -672,7 +786,7 @@ exit /b 0
         $ws = New-Object -ComObject WScript.Shell
         $desktop = [Environment]::GetFolderPath('Desktop')
         $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-        $name = 'Discord ' + $v.Short + '.lnk'
+        $name = Get-ShortcutName $v
         foreach ($dir in @($desktop, $start)) {
             if (-not (Test-Path $dir)) { continue }
             $lnk = Join-Path $dir $name
@@ -838,7 +952,7 @@ exit /b 0
         Add-ELog 'Downloading the Sunbird tray-hidden loader (about 30 MB)...'
         $aria = Ensure-Aria2
         if ($aria) {
-            if (Invoke-AriaDownload $aria $dst $expected $urls) {
+            if (Invoke-AriaDownload $aria $dst $expected $urls 30273536) {
                 Add-ELog 'Sunbird loader downloaded'
                 return $dst
             }
@@ -866,116 +980,132 @@ exit /b 0
             if ($sync.Action -eq 'PrepareBase') { Add-ELog $sync.Lang.BaseReady }
             return
         }
-        $hold = $null
-        $variantDirs = @(Get-ChildItem -LiteralPath $sync.Root -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'Local\DiscordPhoenix\app\Discord.exe') })
-        if ($variantDirs.Count -gt 0) {
-            $running = @(Get-Process Discord, sunbird -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($sync.Root, [StringComparison]::OrdinalIgnoreCase) })
-            if ($running.Count -gt 0) { throw 'Close all running Discord variants before preparing the base.' }
-            $hold = Join-Path $env:LOCALAPPDATA ('phwyverysad\variants-hold-' + [Guid]::NewGuid().ToString('N'))
-            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $hold) -Force
-            Add-ELog 'Moving installed variants aside while the base is prepared...'
-            Move-Item -LiteralPath $sync.Root -Destination $hold -ErrorAction Stop
-        }
+        $baseStart = Get-Date
         try {
-        Add-ELog $sync.Lang.PreparingBase
-        $aria = Ensure-Aria2
-        $setup = $null
-        if ($sync.ScriptRoot) {
-            $candidate = Join-Path $sync.ScriptRoot 'DiscordPhoenixSetup.exe'
-            if (Test-Path $candidate) { $setup = $candidate }
-        }
-        if (-not $setup) {
-            $setup = Join-Path $env:TEMP 'DiscordPhoenixSetup.exe'
-            $setupUrl = 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup.exe'
-            $setupHash = 'E41D32AD9AB99854B1E82A0B5DE17E10870DC8DF71BE843EE6FF2FDACD42981F'
-            $ok = $false
-            if (Test-Path $setup) {
-                try { if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToUpper() -eq $setupHash) { $ok = $true } } catch {}
+            try {
+                $targets = @(
+                    (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'),
+                    (Join-Path $env:LOCALAPPDATA 'phwyverysad\aria2c.exe'),
+                    (Join-Path $env:TEMP 'DiscordPhoenixSetup.exe'),
+                    'DiscordPhoenixSetup.exe'
+                )
+                [WindowHider]::Start($targets)
+            } catch {}
+            $variantDirs = @(Get-ChildItem -LiteralPath $sync.Root -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'Local\DiscordPhoenix\app\Discord.exe') })
+            if ($variantDirs.Count -gt 0) {
+                $src = $variantDirs[0]
+                $v = $Variants | Where-Object { $_.Slug -eq $src.Name } | Select-Object -First 1
+                Add-ELog ('Restoring the base from ' + $src.Name + '...')
+                $srcApp = Join-Path $src.FullName 'Local\DiscordPhoenix\app'
+                $srcSun = Join-Path $src.FullName 'Local\Sunbird'
+                $null = New-Item -ItemType Directory -Path $baseApp, $baseSun -Force
+                Copy-Tree $srcApp $baseApp
+                Copy-Tree $srcSun $baseSun
+                if ($v) {
+                    try { $null = [PhoenixPatcher]::Patch((Join-Path $baseApp 'Discord.exe'), $v.Hex, 'com.discord.libdiscord', $v.Id) } catch {}
+                }
+                if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) { throw $sync.Lang.NoBase }
+                if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
+                Add-ELog ($sync.Lang.BaseReady + ' (' + [Math]::Round(((Get-Date) - $baseStart).TotalSeconds) + 's)')
+                return
             }
-            if (-not $ok) {
-                Add-ELog $sync.Lang.DownloadingBase
-                if ($aria) { $ok = Invoke-AriaDownload $aria $setup $setupHash @($setupUrl) }
+            Add-ELog $sync.Lang.PreparingBase
+            $aria = Ensure-Aria2
+            $setup = $null
+            if ($sync.ScriptRoot) {
+                $candidate = Join-Path $sync.ScriptRoot 'DiscordPhoenixSetup.exe'
+                if (Test-Path $candidate) { $setup = $candidate }
+            }
+            if (-not $setup) {
+                $setup = Join-Path $env:TEMP 'DiscordPhoenixSetup.exe'
+                $setupUrl = 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup.exe'
+                $setupHash = 'E41D32AD9AB99854B1E82A0B5DE17E10870DC8DF71BE843EE6FF2FDACD42981F'
+                $ok = $false
+                if (Test-Path $setup) {
+                    try { if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToUpper() -eq $setupHash) { $ok = $true } } catch {}
+                }
+                if (-not $ok) {
+                    Add-ELog $sync.Lang.DownloadingBase
+                    if ($aria) { $ok = Invoke-AriaDownload $aria $setup $setupHash @($setupUrl) 4182456 }
+                    if (-not $ok) {
+                        $ProgressPreference = 'SilentlyContinue'
+                        Invoke-WebRequest -Uri $setupUrl -OutFile $setup -UseBasicParsing -TimeoutSec 180
+                        if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToUpper() -ne $setupHash) { throw 'Discord Phoenix setup checksum mismatch' }
+                    }
+                }
+            }
+            $payload = Join-Path $env:TEMP 'windows-x64-setup.exe'
+            $expected = '99AD256DFF7A22E513B7C015E840338E3DAE870741C6DB2848259089462528F8'
+            $payloadSize = 273799449
+            $have = (Test-Path $payload) -and ((Get-Item $payload).Length -gt 200000000)
+            if ($have) {
+                $hash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper()
+                if ($hash -ne $expected) {
+                    Remove-Item -LiteralPath $payload -Force -ErrorAction SilentlyContinue
+                    $have = $false
+                }
+            }
+            if (-not $have) {
+                Add-ELog 'Downloading the Discord Phoenix client (about 260 MB)...'
+                $ok = $false
+                $sources = @(
+                    'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/windows-x64-setup.exe',
+                    'https://dl.redeem.saarland/desktop/gd033504/windows-x64-setup.exe'
+                )
+                if ($aria) { $ok = Invoke-AriaDownload $aria $payload $expected $sources $payloadSize }
                 if (-not $ok) {
                     $ProgressPreference = 'SilentlyContinue'
-                    Invoke-WebRequest -Uri $setupUrl -OutFile $setup -UseBasicParsing -TimeoutSec 180
-                    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToUpper() -ne $setupHash) { throw 'Discord Phoenix setup checksum mismatch' }
+                    foreach ($src in $sources) {
+                        try {
+                            Invoke-WebRequest -Uri $src -OutFile $payload -UseBasicParsing -UserAgent 'Mozilla/5.0' -TimeoutSec 900
+                            if ((Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper() -eq $expected) { $ok = $true; break }
+                        } catch {}
+                    }
+                }
+                if (-not $ok) { throw 'Discord Phoenix client download failed' }
+                Add-ELog 'Discord Phoenix client downloaded'
+            }
+            $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru -WindowStyle Hidden
+            $last = [DateTime]::Now
+            while (-not $proc.HasExited) {
+                Start-Sleep -Seconds 1
+                if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
+                    Add-ELog $sync.Lang.WaitingBase
+                    $last = [DateTime]::Now
                 }
             }
-        }
-        $payload = Join-Path $env:TEMP 'windows-x64-setup.exe'
-        $expected = '99AD256DFF7A22E513B7C015E840338E3DAE870741C6DB2848259089462528F8'
-        $have = (Test-Path $payload) -and ((Get-Item $payload).Length -gt 200000000)
-        if ($have) {
-            $hash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper()
-            if ($hash -ne $expected) {
-                Remove-Item -LiteralPath $payload -Force -ErrorAction SilentlyContinue
-                $have = $false
+            $grace = [DateTime]::Now.AddMinutes(5)
+            while ([DateTime]::Now -lt $grace) {
+                if (Test-Path (Join-Path $baseApp 'Discord.exe')) { break }
+                Start-Sleep -Seconds 2
             }
-        }
-        if (-not $have) {
-            Add-ELog 'Downloading the Discord Phoenix client (about 260 MB)...'
-            $ok = $false
-            $sources = @(
-                'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/windows-x64-setup.exe',
-                'https://dl.redeem.saarland/desktop/gd033504/windows-x64-setup.exe'
-            )
-            if ($aria) { $ok = Invoke-AriaDownload $aria $payload $expected $sources }
-            if (-not $ok) {
+            if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) {
+                $setupLog = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\logs\setup.log'
+                if (Test-Path $setupLog) {
+                    Get-Content -LiteralPath $setupLog -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Add-ELog ('setup: ' + $_) }
+                }
+                throw $sync.Lang.NoBase
+            }
+            for ($i = 0; $i -lt 24; $i++) {
+                $apps = @(Get-Process Discord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) })
+                if ($apps.Count -gt 0) { $apps | Stop-Process -Force -ErrorAction SilentlyContinue; break }
+                Start-Sleep -Milliseconds 250
+            }
+            if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) {
+                Add-ELog 'Installing the Sunbird loader...'
+                $null = New-Item -ItemType Directory -Path $baseSun -Force
                 $ProgressPreference = 'SilentlyContinue'
-                foreach ($src in $sources) {
-                    try {
-                        Invoke-WebRequest -Uri $src -OutFile $payload -UseBasicParsing -UserAgent 'Mozilla/5.0' -TimeoutSec 900
-                        if ((Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper() -eq $expected) { $ok = $true; break }
-                    } catch {}
-                }
+                Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix-inject.exe' -OutFile (Join-Path $baseSun 'sunbird.exe') -UseBasicParsing -TimeoutSec 120
+                Set-Content -LiteralPath (Join-Path $baseSun 'launcher.conf') -Value ("auto_update=false`r`nhide_tray=true`r`n") -Encoding ASCII
+                Set-Content -LiteralPath (Join-Path $baseSun 'version.txt') -Value '2026.12.06.1934-bb475f2' -Encoding ASCII
             }
-            if (-not $ok) { throw 'Discord Phoenix client download failed' }
-            Add-ELog 'Discord Phoenix client downloaded'
-        }
-        $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru
-        $last = [DateTime]::Now
-        while (-not $proc.HasExited) {
-            Start-Sleep -Seconds 1
-            if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
-                Add-ELog $sync.Lang.WaitingBase
-                $last = [DateTime]::Now
-            }
-        }
-        $grace = [DateTime]::Now.AddMinutes(5)
-        while ([DateTime]::Now -lt $grace) {
-            if (Test-Path (Join-Path $baseApp 'Discord.exe')) { break }
-            Start-Sleep -Seconds 2
-        }
-        if (-not (Test-Path (Join-Path $baseApp 'Discord.exe'))) {
-            $setupLog = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\logs\setup.log'
-            if (Test-Path $setupLog) {
-                Get-Content -LiteralPath $setupLog -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Add-ELog ('setup: ' + $_) }
-            }
-            throw $sync.Lang.NoBase
-        }
-        if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) {
-            Add-ELog 'Installing the Sunbird loader...'
-            $null = New-Item -ItemType Directory -Path $baseSun -Force
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix-inject.exe' -OutFile (Join-Path $baseSun 'sunbird.exe') -UseBasicParsing -TimeoutSec 120
-            Set-Content -LiteralPath (Join-Path $baseSun 'launcher.conf') -Value ("auto_update=false`r`nhide_tray=true`r`n") -Encoding ASCII
-            Set-Content -LiteralPath (Join-Path $baseSun 'version.txt') -Value '2026.12.06.1934-bb475f2' -Encoding ASCII
-        }
-        if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
-        try {
-            Get-Process Discord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
-        } catch {}
-        Add-ELog $sync.Lang.BaseReady
+            if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
+            try {
+                Get-Process Discord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+            } catch {}
+            Add-ELog ($sync.Lang.BaseReady + ' (' + [Math]::Round(((Get-Date) - $baseStart).TotalSeconds) + 's)')
         } finally {
-            if ($hold -and (Test-Path $hold)) {
-                if (Test-Path $sync.Root) { Remove-Item -LiteralPath $sync.Root -Recurse -Force -ErrorAction SilentlyContinue }
-                Move-Item -LiteralPath $hold -Destination $sync.Root -ErrorAction SilentlyContinue
-            }
-        }
-        if ($hold) {
-            foreach ($v in $Variants) {
-                try { if (Test-Path (Join-Path $sync.Root ($v.Slug + '\launcher.cmd'))) { New-VShortcut $v } } catch {}
-            }
+            try { [WindowHider]::Stop() } catch {}
         }
     }
 
@@ -987,6 +1117,12 @@ exit /b 0
         }
         if (Test-Path (Join-Path $vroot 'launcher.cmd')) {
             try { Set-Content -LiteralPath (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII -ErrorAction Stop } catch {}
+            try {
+                $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
+                $appExe = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
+                if (Test-Path $baseExe) { $null = [PhoenixPatcher]::PatchCopy($baseExe, $appExe, $v.Hex, $v.Id, $null) }
+            } catch {}
+            try { New-VShortcut $v } catch {}
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
             return
         }
@@ -1004,7 +1140,7 @@ exit /b 0
         $null = New-Item -ItemType Directory -Path $app, $sun, $roam -Force
 
         Add-ELog ($sync.Lang.Copying + ' ' + $v.Short)
-        Copy-Tree $baseApp $app
+        Copy-Tree $baseApp $app -SkipExe
         Copy-Tree $baseSun $sun
 
         $custom = Get-CustomLoader
@@ -1020,7 +1156,7 @@ exit /b 0
         Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII
 
         Add-ELog ($sync.Lang.Patching + ' ' + $v.Short)
-        $res = [PhoenixPatcher]::Patch((Join-Path $app 'Discord.exe'), $v.Hex, $v.Id)
+        $res = [PhoenixPatcher]::PatchCopy((Join-Path $baseApp 'Discord.exe'), (Join-Path $app 'Discord.exe'), $v.Hex, $v.Id, $null)
         Add-ELog ("  " + $res)
 
         Add-ELog ($sync.Lang.Shortcut + ' ' + $v.Short)
@@ -1044,7 +1180,7 @@ exit /b 0
         Start-Sleep -Seconds 3
         Remove-LongTree $vroot
         if (Test-Path -LiteralPath $vroot) { throw ("cannot remove " + $vroot) }
-        $name = 'Discord ' + $v.Short + '.lnk'
+        $name = Get-ShortcutName $v
         foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))) {
             $lnk = Join-Path $dir $name
             if (Test-Path $lnk) { Remove-Item $lnk -Force -ErrorAction SilentlyContinue }

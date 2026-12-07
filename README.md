@@ -67,6 +67,17 @@ window opens in about a second instead of waiting for the plugin runtime; the lo
 `phoenix.dll` are still injected, but Sunbird plugins/settings are not loaded in this mode.
 Reinstalling an existing variant rewrites its launcher to the fast form.
 
+## Base files
+
+- Base client and data: `%LOCALAPPDATA%\DiscordPhoenix`
+- Base Sunbird loader: `%LOCALAPPDATA%\Sunbird`
+- Downloaded base payload: `%TEMP%\windows-x64-setup.exe` (about 261 MB)
+- Downloaded setup engine: `%TEMP%\DiscordPhoenixSetup.exe`
+- Installer tools (not the base): `%LOCALAPPDATA%\phwyverysad\discord-phoenix` and `%LOCALAPPDATA%\phwyverysadria2c.exe`
+- Installed variants: the install root, by default `%USERPROFILE%\Downloads9F7~1\Phoenix12\<slug>`
+
+Deleting the base means deleting the first two folders; the variants stay runnable because each has its own copy.
+
 ## Compatibility
 
 - Windows 10/11 64-bit (Discord itself no longer runs on Windows 7/8; the installer and setup
