@@ -717,8 +717,11 @@ exit /b 0
             try { Set-Content -LiteralPath (Join-Path $vroot 'launcher-mods.cmd') -Value $ModsCmd -Encoding ASCII -ErrorAction Stop } catch {}
             try {
                 $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
-                $appExe = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
+                $appDir = Join-Path $vroot 'Local\DiscordPhoenix\app'
+                $appExe = Join-Path $appDir 'Discord.exe'
                 if (Test-Path $baseExe) { $null = [PhoenixPatcher]::PatchCopy($baseExe, $appExe, $v.Hex, $v.Id, $oldAumid) }
+                $appCrash = Join-Path $appDir 'Discord Phoenix Crash Handler.exe'
+                if (Test-Path -LiteralPath $appCrash) { $null = [PhoenixPatcher]::PatchIcons($appCrash, $v.Hex) }
             } catch {}
             try { New-VShortcut $v } catch {}
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
@@ -743,6 +746,11 @@ exit /b 0
         Add-ELog ($sync.Lang.Patching + ' ' + $v.Short)
         $res = [PhoenixPatcher]::PatchCopy((Join-Path $baseApp 'Discord.exe'), (Join-Path $app 'Discord.exe'), $v.Hex, $v.Id, $oldAumid)
         Add-ELog ("  " + $res)
+        $appCrash = Join-Path $app 'Discord Phoenix Crash Handler.exe'
+        if (Test-Path -LiteralPath $appCrash) {
+            $crashRes = [PhoenixPatcher]::PatchIcons($appCrash, $v.Hex)
+            Add-ELog ("  " + $crashRes)
+        }
 
         Add-ELog ($sync.Lang.Shortcut + ' ' + $v.Short)
         New-VShortcut $v

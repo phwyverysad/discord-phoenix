@@ -107,7 +107,15 @@ public static class PhoenixPatcher
         return secs;
     }
 
-    private static string PatchData(byte[] data, string hex, string newAumid, string oldAumid)
+    public static string PatchIcons(string path, string hex)
+    {
+        byte[] data = File.ReadAllBytes(path);
+        string result = PatchIconResources(data, hex);
+        File.WriteAllBytes(path, data);
+        return result;
+    }
+
+    private static string PatchIconResources(byte[] data, string hex)
     {
         uint pe = BitConverter.ToUInt32(data, 0x3C);
         int coff = (int)pe + 4;
@@ -118,56 +126,60 @@ public static class PhoenixPatcher
         uint resRva = BitConverter.ToUInt32(data, dd + 16);
 
         List<Section> secs = ParseSections(data);
+        int resOff = RvaToOff(secs, resRva);
+        if (resOff < 0) return "icons=0 skipped=0";
 
+        List<Entry> entries = new List<Entry>();
+        Walk(data, resOff, 0, new List<uint>(), entries, secs);
+
+        Dictionary<uint, int> newSizes = new Dictionary<uint, int>();
         int patchedIcons = 0;
         int skipped = 0;
-        if (!string.IsNullOrEmpty(hex))
+
+        foreach (Entry e in entries)
         {
-            int resOff = RvaToOff(secs, resRva);
-            if (resOff < 0) throw new Exception("resource section not found");
-
-            List<Entry> entries = new List<Entry>();
-            Walk(data, resOff, 0, new List<uint>(), entries, secs);
-
-            Dictionary<uint, int> newSizes = new Dictionary<uint, int>();
-
-            foreach (Entry e in entries)
+            if (e.IsGroup) continue;
+            if (e.DataOff < 0 || e.Size < 8) continue;
+            if (!IsPng(data, e.DataOff)) continue;
+            byte[] newPng = RecolorPng(data, e.DataOff, e.Size, hex);
+            if (newPng == null) { skipped++; continue; }
+            if (newPng.Length <= e.Size)
             {
-                if (e.IsGroup) continue;
-                if (e.DataOff < 0 || e.Size < 8) continue;
-                if (!IsPng(data, e.DataOff)) continue;
-                byte[] newPng = RecolorPng(data, e.DataOff, e.Size, hex);
-                if (newPng == null) { skipped++; continue; }
-                if (newPng.Length <= e.Size)
-                {
-                    Array.Clear(data, e.DataOff, e.Size);
-                    Array.Copy(newPng, 0, data, e.DataOff, newPng.Length);
-                    WriteU32(data, e.LeafOff + 4, (uint)newPng.Length);
-                    newSizes[e.Id] = newPng.Length;
-                    patchedIcons++;
-                }
-                else
-                {
-                    skipped++;
-                }
+                Array.Clear(data, e.DataOff, e.Size);
+                Array.Copy(newPng, 0, data, e.DataOff, newPng.Length);
+                WriteU32(data, e.LeafOff + 4, (uint)newPng.Length);
+                newSizes[e.Id] = newPng.Length;
+                patchedIcons++;
             }
-
-            foreach (Entry e in entries)
+            else
             {
-                if (!e.IsGroup) continue;
-                if (e.DataOff < 0 || e.Size < 6) continue;
-                int count = BitConverter.ToUInt16(data, e.DataOff + 4);
-                for (int i = 0; i < count; i++)
-                {
-                    int eo = e.DataOff + 6 + i * 14;
-                    if (eo + 14 > e.DataOff + e.Size) break;
-                    ushort nid = BitConverter.ToUInt16(data, eo + 12);
-                    int len;
-                    if (newSizes.TryGetValue((uint)nid, out len))
-                        WriteU32(data, eo + 8, (uint)len);
-                }
+                skipped++;
             }
         }
+
+        foreach (Entry e in entries)
+        {
+            if (!e.IsGroup) continue;
+            if (e.DataOff < 0 || e.Size < 6) continue;
+            int count = BitConverter.ToUInt16(data, e.DataOff + 4);
+            for (int i = 0; i < count; i++)
+            {
+                int eo = e.DataOff + 6 + i * 14;
+                if (eo + 14 > e.DataOff + e.Size) break;
+                ushort nid = BitConverter.ToUInt16(data, eo + 12);
+                int len;
+                if (newSizes.TryGetValue((uint)nid, out len))
+                    WriteU32(data, eo + 8, (uint)len);
+            }
+        }
+
+        return string.Format("icons={0} skipped={1}", patchedIcons, skipped);
+    }
+
+    private static string PatchData(byte[] data, string hex, string newAumid, string oldAumid)
+    {
+        List<Section> secs = ParseSections(data);
+        string iconResult = string.IsNullOrEmpty(hex) ? "icons=0 skipped=0" : PatchIconResources(data, hex);
 
         int aumidCount = 0;
         string oldId = string.IsNullOrEmpty(oldAumid) ? OldAumid : oldAumid;
@@ -192,7 +204,7 @@ public static class PhoenixPatcher
         }
 
         string gate = ApplyGate(data, secs);
-        return string.Format("icons={0} skipped={1} aumid={2}{3}", patchedIcons, skipped, aumidCount, gate);
+        return string.Format("{0} aumid={1}{2}", iconResult, aumidCount, gate);
     }
 
     private static void WriteU32(byte[] data, int off, uint val)

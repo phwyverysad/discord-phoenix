@@ -5,6 +5,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class TestIcons {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconEx(string file, int index, IntPtr[] big, IntPtr[] small, uint count);
+}
+"@
+
 $here = Split-Path $PSScriptRoot -Parent
 $installer = Join-Path $here 'install.ps1'
 $base = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'
@@ -80,6 +89,31 @@ function Find-VariantExe {
     return $null
 }
 
+function Get-BestIconColor([string]$exe) {
+    Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+    $big = New-Object IntPtr[] 1
+    $small = New-Object IntPtr[] 1
+    $null = [TestIcons]::ExtractIconEx($exe, 0, $big, $small, 1)
+    $handle = $big[0]
+    if ($handle -eq [IntPtr]::Zero) { return $null }
+    $icon = [System.Drawing.Icon]::FromHandle($handle)
+    $bmp = $icon.ToBitmap()
+    $best = $null
+    $bestSat = -1
+    for ($y = 0; $y -lt $bmp.Height; $y++) {
+        for ($x = 0; $x -lt $bmp.Width; $x++) {
+            $c = $bmp.GetPixel($x, $y)
+            if ($c.A -lt 200) { continue }
+            $mx = [Math]::Max($c.R, [Math]::Max($c.G, $c.B))
+            $mn = [Math]::Min($c.R, [Math]::Min($c.G, $c.B))
+            $sat = if ($mx -gt 0) { ($mx - $mn) / $mx } else { 0 }
+            if ($sat -gt $bestSat) { $bestSat = $sat; $best = $c }
+        }
+    }
+    $bmp.Dispose()
+    return $best
+}
+
 if (-not (Test-Path -LiteralPath $installer)) { throw ('installer not found: ' + $installer) }
 if (-not $Force) {
     Write-Host 'This test deletes the current base, Phoenix variant and shortcuts. Run with -Force.'
@@ -114,6 +148,14 @@ if (Test-Path $lnkStart) {
 if (Test-Path $vbs) {
     $text = Get-Content -LiteralPath $vbs -Raw
     Check 'launcher points at the variant exe' ($variantExe -and $text.Contains($variantExe))
+}
+if ($variantExe) {
+    $crashExe = Join-Path (Split-Path -Parent $variantExe) 'Discord Phoenix Crash Handler.exe'
+    Check 'crash handler exe exists' (Test-Path -LiteralPath $crashExe)
+    if (Test-Path -LiteralPath $crashExe) {
+        $color = Get-BestIconColor $crashExe
+        Check 'crash handler icon recolored' ($color -and $color.G -gt 90)
+    }
 }
 
 if (-not $Keep) {
