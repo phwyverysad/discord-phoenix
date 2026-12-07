@@ -3,6 +3,7 @@ param(
     [string[]]$Install,
     [string[]]$Uninstall,
     [switch]$NoGui,
+    [switch]$LegacyGui,
     [switch]$SkipDefenderExclusion
 )
 
@@ -1405,6 +1406,24 @@ if ($Install -or $Uninstall -or $NoGui) {
     })
     & $EngineBlock $sync
     if ($sync.Error) { exit 1 } else { exit 0 }
+}
+
+if (-not $LegacyGui) {
+    $launcher = Join-Path $env:LOCALAPPDATA 'phwyverysad\launcher.ps1'
+    if (-not (Test-Path $launcher)) {
+        $launcher = Join-Path $env:TEMP 'lumen-launcher.ps1'
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/phwyverysad/powershell/main/launcher.ps1' -OutFile $launcher -UseBasicParsing -TimeoutSec 60
+        } catch {
+            Write-Host 'Could not download the Lumen launcher. Opening the legacy installer...' -ForegroundColor Yellow
+            $launcher = $null
+        }
+    }
+    if ($launcher -and (Test-Path $launcher)) {
+        Start-Process powershell.exe -ArgumentList ("-NoProfile -ExecutionPolicy Bypass -File `"" + $launcher + "`"") -WindowStyle Hidden
+        return
+    }
 }
 
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {

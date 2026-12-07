@@ -10,10 +10,11 @@ GUI installer for running **12 isolated Discord Phoenix profiles** side by side 
 irm https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/install.ps1 | iex
 ```
 
-or download `install.ps1` and run:
+This opens the latest **Lumen** interface (the same window as the setup EXE). To open the
+older WPF installer instead, add `-LegacyGui`:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -LegacyGui
 ```
 
 ## Setup EXE
