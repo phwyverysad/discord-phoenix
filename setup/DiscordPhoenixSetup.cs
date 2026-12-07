@@ -144,18 +144,35 @@ namespace DiscordPhoenixSetup
 
         private static void Extract(string resource, string dest)
         {
-            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+            try
             {
-                if (input == null) throw new Exception("Missing setup resource: " + resource);
-                string dir = Path.GetDirectoryName(dest);
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                string temp = dest + ".tmp";
-                using (FileStream output = File.Create(temp))
+                using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
                 {
-                    input.CopyTo(output);
+                    if (input == null) throw new Exception("Missing setup resource: " + resource);
+                    string dir = Path.GetDirectoryName(dest);
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    string temp = dest + ".tmp";
+                    using (FileStream output = File.Create(temp))
+                    {
+                        input.CopyTo(output);
+                    }
+                    if (File.Exists(dest)) File.Delete(dest);
+                    File.Move(temp, dest);
                 }
-                if (File.Exists(dest)) File.Delete(dest);
-                File.Move(temp, dest);
+            }
+            catch (IOException)
+            {
+                if (File.Exists(dest) && new FileInfo(dest).Length > 0) return;
+                throw;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (File.Exists(dest) && new FileInfo(dest).Length > 0) return;
+                throw;
+            }
+            finally
+            {
+                try { if (File.Exists(dest + ".tmp")) File.Delete(dest + ".tmp"); } catch { }
             }
         }
 
