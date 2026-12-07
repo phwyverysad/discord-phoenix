@@ -19,8 +19,8 @@ $Variants = @(
         Name = 'Discord Phoenix'
         Sub = (T '4LiV4Lix4Lin4Lir4Lil4Lix4LiB4Liq4Liy4Lii4Lie4Lil4Lix4LiHIC8g4LmA4LiB4Li04LiU4LmD4Lir4Lih4LmI4Lie4Lij4LmJ4Lit4Lih4Lif4Li14LmA4LiI4Lit4Lij4LmM4LiI4Lix4LiU4LmA4LiV4LmH4Lih')
         Hex = 'FF7A00'
-        Main = $true
-        Id = $null
+        Main = $false
+        Id = 'com.discord.phoenix001'
     }
     @{
         Slug = 'titan'

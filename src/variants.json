@@ -5,8 +5,8 @@
     "name": "Discord Phoenix",
     "sub": "ตัวหลักสายพลัง / เกิดใหม่พร้อมฟีเจอร์จัดเต็ม",
     "hex": "FF7A00",
-    "main": true,
-    "id": null
+    "main": false,
+    "id": "com.discord.phoenix001"
   },
   {
     "slug": "titan",
