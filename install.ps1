@@ -4,6 +4,7 @@ param(
     [string[]]$Uninstall,
     [switch]$NoGui,
     [switch]$LegacyGui,
+    [switch]$PrepareBase,
     [switch]$SkipDefenderExclusion
 )
 
@@ -556,6 +557,84 @@ exit /b 0
         try { Write-Host ("[$ts] $m") } catch {}
     }
 
+    function Ensure-Aria2 {
+        $aria = Join-Path $env:LOCALAPPDATA 'phwyverysad\aria2c.exe'
+        $expected = 'BE2099C214F63A3CB4954B09A0BECD6E2E34660B886D4C898D260FEBFE9D70C2'
+        if ((Test-Path $aria) -and ((Get-Item $aria).Length -gt 1000000)) {
+            try {
+                if ((Get-FileHash -LiteralPath $aria -Algorithm SHA256).Hash.ToUpper() -eq $expected) { return $aria }
+            } catch {}
+        }
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $aria) -Force
+        Add-ELog 'Downloading aria2c download engine...'
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/aria2c.exe' -OutFile $aria -UseBasicParsing -TimeoutSec 120
+            if ((Get-FileHash -LiteralPath $aria -Algorithm SHA256).Hash.ToUpper() -ne $expected) {
+                Remove-Item -LiteralPath $aria -Force -ErrorAction SilentlyContinue
+                return $null
+            }
+            Add-ELog 'aria2c ready'
+            return $aria
+        } catch {
+            Add-ELog ('aria2c download failed: ' + $_.Exception.Message)
+            return $null
+        }
+    }
+
+    function Invoke-AriaDownload([string]$aria, [string]$dest, [string]$expected, [string[]]$urls) {
+        $dir = Split-Path -Parent $dest
+        $name = Split-Path -Leaf $dest
+        $log = Join-Path $env:TEMP ('aria2-' + [Guid]::NewGuid().ToString('N') + '.log')
+        $ariaArgs = @(
+            '-x', '16', '-s', '32', '-k', '1M',
+            '--max-connection-per-server=16',
+            '--file-allocation=none',
+            '--continue=true',
+            '--allow-overwrite=true',
+            '--auto-file-renaming=false',
+            '--max-tries=5',
+            '--retry-wait=2',
+            '--timeout=60',
+            '--connect-timeout=30',
+            '--disk-cache=64M',
+            '--summary-interval=5',
+            '--console-log-level=warn',
+            '--user-agent=Mozilla/5.0',
+            '--dir', ('"' + $dir + '"'),
+            '--out', $name,
+            ('--checksum=sha-256=' + $expected.ToLower())
+        ) + $urls
+        try {
+            $p = Start-Process -FilePath $aria -ArgumentList $ariaArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+        } catch {
+            Add-ELog ('aria2 start failed: ' + $_.Exception.Message)
+            return $false
+        }
+        $last = [DateTime]::Now
+        while (-not $p.HasExited) {
+            Start-Sleep -Seconds 1
+            if (([DateTime]::Now - $last).TotalSeconds -ge 10) {
+                $mb = 0
+                if (Test-Path $dest) { $mb = [Math]::Round((Get-Item $dest).Length / 1MB) }
+                Add-ELog ("aria2: {0} MB downloaded" -f $mb)
+                $last = [DateTime]::Now
+            }
+        }
+        if (Test-Path $log) {
+            Get-Content -LiteralPath $log -Tail 3 -ErrorAction SilentlyContinue | ForEach-Object { Add-ELog ('aria2: ' + $_.Trim()) }
+        }
+        if ($p.ExitCode -ne 0) {
+            if (Test-Path ($log + '.err')) {
+                Get-Content -LiteralPath ($log + '.err') -Tail 3 -ErrorAction SilentlyContinue | ForEach-Object { Add-ELog ('aria2: ' + $_.Trim()) }
+            }
+            return $false
+        }
+        try {
+            return ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToUpper() -eq $expected)
+        } catch { return $false }
+    }
+
     function Copy-Tree([string]$src, [string]$dst) {
         if (-not (Test-Path $src)) { throw "missing: $src" }
         $null = New-Item -ItemType Directory -Path $dst -Force
@@ -745,22 +824,37 @@ exit /b 0
         $cache = Join-Path $sync.Root '.cache'
         $null = New-Item -ItemType Directory -Path $cache -Force
         $dst = Join-Path $cache 'phoenix-custom.dll'
+        $expected = 'EE86F5562A927A27EA42B360A1C9EAACF6F693A235417EB2F817C24F54739469'
         if (Test-Path $dst) {
-            if ((Get-Item $dst).Length -gt 1MB) { return $dst }
+            try {
+                if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToUpper() -eq $expected) { return $dst }
+            } catch {}
             Remove-Item $dst -Force -ErrorAction SilentlyContinue
         }
-        $url = 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix.dll'
+        $urls = @(
+            'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix.dll',
+            'https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/sunbird/phoenix.dll'
+        )
         Add-ELog 'Downloading the Sunbird tray-hidden loader (about 30 MB)...'
-        try {
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing -TimeoutSec 120
-            if ((Get-Item $dst).Length -lt 1MB) { throw 'downloaded loader is too small' }
-            Add-ELog 'Sunbird loader downloaded'
-            return $dst
-        } catch {
-            Add-ELog ('custom loader: ' + $_.Exception.Message)
-            return $null
+        $aria = Ensure-Aria2
+        if ($aria) {
+            if (Invoke-AriaDownload $aria $dst $expected $urls) {
+                Add-ELog 'Sunbird loader downloaded'
+                return $dst
+            }
         }
+        $ProgressPreference = 'SilentlyContinue'
+        foreach ($u in $urls) {
+            try {
+                Invoke-WebRequest -Uri $u -OutFile $dst -UseBasicParsing -TimeoutSec 180
+                if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToUpper() -eq $expected) {
+                    Add-ELog 'Sunbird loader downloaded'
+                    return $dst
+                }
+            } catch {}
+        }
+        Add-ELog 'custom loader: download failed'
+        return $null
     }
 
     function Ensure-Base {
@@ -768,8 +862,23 @@ exit /b 0
         $sync.BaseChecked = $true
         $baseApp = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app'
         $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
-        if ((Test-Path (Join-Path $baseApp 'Discord.exe')) -and (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { return }
+        if ((Test-Path (Join-Path $baseApp 'Discord.exe')) -and (Test-Path (Join-Path $baseSun 'sunbird.exe'))) {
+            if ($sync.Action -eq 'PrepareBase') { Add-ELog $sync.Lang.BaseReady }
+            return
+        }
+        $hold = $null
+        $variantDirs = @(Get-ChildItem -LiteralPath $sync.Root -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'Local\DiscordPhoenix\app\Discord.exe') })
+        if ($variantDirs.Count -gt 0) {
+            $running = @(Get-Process Discord, sunbird -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($sync.Root, [StringComparison]::OrdinalIgnoreCase) })
+            if ($running.Count -gt 0) { throw 'Close all running Discord variants before preparing the base.' }
+            $hold = Join-Path $env:LOCALAPPDATA ('phwyverysad\variants-hold-' + [Guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $hold) -Force
+            Add-ELog 'Moving installed variants aside while the base is prepared...'
+            Move-Item -LiteralPath $sync.Root -Destination $hold -ErrorAction Stop
+        }
+        try {
         Add-ELog $sync.Lang.PreparingBase
+        $aria = Ensure-Aria2
         $setup = $null
         if ($sync.ScriptRoot) {
             $candidate = Join-Path $sync.ScriptRoot 'DiscordPhoenixSetup.exe'
@@ -777,10 +886,20 @@ exit /b 0
         }
         if (-not $setup) {
             $setup = Join-Path $env:TEMP 'DiscordPhoenixSetup.exe'
-            if (-not (Test-Path $setup) -or ((Get-Item $setup).Length -lt 1000000)) {
+            $setupUrl = 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup.exe'
+            $setupHash = 'E41D32AD9AB99854B1E82A0B5DE17E10870DC8DF71BE843EE6FF2FDACD42981F'
+            $ok = $false
+            if (Test-Path $setup) {
+                try { if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToUpper() -eq $setupHash) { $ok = $true } } catch {}
+            }
+            if (-not $ok) {
                 Add-ELog $sync.Lang.DownloadingBase
-                $ProgressPreference = 'SilentlyContinue'
-                Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup.exe' -OutFile $setup -UseBasicParsing -TimeoutSec 180
+                if ($aria) { $ok = Invoke-AriaDownload $aria $setup $setupHash @($setupUrl) }
+                if (-not $ok) {
+                    $ProgressPreference = 'SilentlyContinue'
+                    Invoke-WebRequest -Uri $setupUrl -OutFile $setup -UseBasicParsing -TimeoutSec 180
+                    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToUpper() -ne $setupHash) { throw 'Discord Phoenix setup checksum mismatch' }
+                }
             }
         }
         $payload = Join-Path $env:TEMP 'windows-x64-setup.exe'
@@ -795,22 +914,22 @@ exit /b 0
         }
         if (-not $have) {
             Add-ELog 'Downloading the Discord Phoenix client (about 260 MB)...'
-            $ProgressPreference = 'SilentlyContinue'
-            $cmd = "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/windows-x64-setup.exe' -OutFile '" + $payload + "' -UseBasicParsing -UserAgent 'Mozilla/5.0'"
-            $dl = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd -PassThru -WindowStyle Hidden
-            $last = [DateTime]::Now
-            while (-not $dl.HasExited) {
-                Start-Sleep -Seconds 2
-                if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
-                    $mb = 0
-                    if (Test-Path $payload) { $mb = [Math]::Round((Get-Item $payload).Length / 1MB) }
-                    Add-ELog ("Discord Phoenix client: {0} MB downloaded" -f $mb)
-                    $last = [DateTime]::Now
+            $ok = $false
+            $sources = @(
+                'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/windows-x64-setup.exe',
+                'https://dl.redeem.saarland/desktop/gd033504/windows-x64-setup.exe'
+            )
+            if ($aria) { $ok = Invoke-AriaDownload $aria $payload $expected $sources }
+            if (-not $ok) {
+                $ProgressPreference = 'SilentlyContinue'
+                foreach ($src in $sources) {
+                    try {
+                        Invoke-WebRequest -Uri $src -OutFile $payload -UseBasicParsing -UserAgent 'Mozilla/5.0' -TimeoutSec 900
+                        if ((Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper() -eq $expected) { $ok = $true; break }
+                    } catch {}
                 }
             }
-            if (-not (Test-Path $payload) -or ((Get-Item $payload).Length -lt 200000000)) { throw 'Discord Phoenix client download failed' }
-            $hash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToUpper()
-            if ($hash -ne $expected) { throw 'Discord Phoenix client checksum mismatch' }
+            if (-not $ok) { throw 'Discord Phoenix client download failed' }
             Add-ELog 'Discord Phoenix client downloaded'
         }
         $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru
@@ -843,7 +962,21 @@ exit /b 0
             Set-Content -LiteralPath (Join-Path $baseSun 'version.txt') -Value '2026.12.06.1934-bb475f2' -Encoding ASCII
         }
         if (-not (Test-Path (Join-Path $baseSun 'sunbird.exe'))) { throw $sync.Lang.NoBase }
+        try {
+            Get-Process Discord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+        } catch {}
         Add-ELog $sync.Lang.BaseReady
+        } finally {
+            if ($hold -and (Test-Path $hold)) {
+                if (Test-Path $sync.Root) { Remove-Item -LiteralPath $sync.Root -Recurse -Force -ErrorAction SilentlyContinue }
+                Move-Item -LiteralPath $hold -Destination $sync.Root -ErrorAction SilentlyContinue
+            }
+        }
+        if ($hold) {
+            foreach ($v in $Variants) {
+                try { if (Test-Path (Join-Path $sync.Root ($v.Slug + '\launcher.cmd'))) { New-VShortcut $v } } catch {}
+            }
+        }
     }
 
     function Install-One($v) {
@@ -921,6 +1054,11 @@ exit /b 0
 
     try {
         if (-not $sync.Root) { throw 'no root' }
+        if ($sync.Action -eq 'PrepareBase') {
+            if (-not $sync.SkipExclusions) { $null = Ensure-DefenderExclusions $sync.Root }
+            Ensure-Base
+            return
+        }
         if ($sync.Action -eq 'Install' -and -not $sync.SkipExclusions) {
             $null = Ensure-DefenderExclusions $sync.Root
         }
@@ -1479,6 +1617,28 @@ if ($sysIssues.Count -gt 0) {
         [System.Windows.MessageBox]::Show($sysMsg, 'Discord Phoenix', 'OK', 'Warning') | Out-Null
     } catch { Write-Host $sysMsg }
     exit 1
+}
+
+if ($PrepareBase) {
+    if (-not $Root) { $Root = Get-DefaultRoot }
+    $sync = [hashtable]::Synchronized(@{
+        Root = $Root
+        Action = 'PrepareBase'
+        Slugs = @()
+        Variants = $Variants
+        Lang = $Lang['TH']
+        Logs = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        Done = $false
+        Error = $null
+        Progress = 0
+        Total = 0
+        PatcherCs = $PatcherCs
+        ScriptRoot = $PSScriptRoot
+        BaseChecked = $false
+        SkipExclusions = [bool]$SkipDefenderExclusion
+    })
+    & $EngineBlock $sync
+    if ($sync.Error) { exit 1 } else { exit 0 }
 }
 
 if ($Install -or $Uninstall -or $NoGui) {

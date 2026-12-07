@@ -49,6 +49,13 @@ All base files and a standalone installer for each of the 12 programs are in the
 
 Each variant setup is self-contained. On a fresh PC the first one prepares the official
 Discord Phoenix base automatically (one-time 261 MB download), then installs that variant.
+The Lumen sidebar also has a **Download base files** button for fetching the base before
+installing any card.
+
+The base download uses `aria2c` (16 connections, multiple mirrors, checksum verification)
+when it is available, with a normal HTTP fallback. If the base ever has to be prepared while
+variants already exist, the installer moves the variants aside first and restores them after,
+so the official setup cannot delete them.
 
 ## Fast launch
 
