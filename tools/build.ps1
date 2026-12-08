@@ -74,6 +74,11 @@ $baseCrashB64 = ''
 if (Test-Path -LiteralPath $baseCrashPath) {
     $baseCrashB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($baseCrashPath))
 }
+$locatorsPath = Join-Path $root 'src\locators.seed.json'
+$locatorsB64 = ''
+if (Test-Path -LiteralPath $locatorsPath) {
+    $locatorsB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($locatorsPath))
+}
 
 $out = $tpl
 $out = $out.Replace('__VARIANTS_PS__', $vtext)
@@ -83,6 +88,7 @@ $out = $out.Replace('__PATCHER_CS__', $cs)
 $out = $out.Replace('__LAUNCHER_B64__', $launcherB64)
 $out = $out.Replace('__BASEICONS_B64__', $baseIconsB64)
 $out = $out.Replace('__BASECRASH_B64__', $baseCrashB64)
+$out = $out.Replace('__LOCATORS_B64__', $locatorsB64)
 $out = $out.Replace([char]0x2014, '-')
 
 $dest = Join-Path $root 'install.ps1'

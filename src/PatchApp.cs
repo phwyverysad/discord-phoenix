@@ -72,10 +72,9 @@ public static class PhoenixPatcher
         {
             data[gate] = 0xB0; data[gate + 1] = 0x02; data[gate + 2] = 0xC3; done |= 1;
         }
-        if (data[enf] == 0x31 && data[enf + 1] == 0xC0 && data[enf + 2] == 0xC3) done |= 2;
-        else if (data[enf] == 0x48 && data[enf + 1] == 0x83 && data[enf + 2] == 0xEC)
+        if (data[enf] == 0x31 && data[enf + 1] == 0xC0 && data[enf + 2] == 0xC3)
         {
-            data[enf] = 0x31; data[enf + 1] = 0xC0; data[enf + 2] = 0xC3; done |= 2;
+            data[enf] = 0x48; data[enf + 1] = 0x83; data[enf + 2] = 0xEC;
         }
         bool exp = data[st] == 0x89 && data[st + 1] == 0x01 && data[st + 2] == 0x48 && data[st + 3] == 0x89 && data[st + 4] == 0xC8 && data[st + 5] == 0xC3;
         if (!exp && data[tl] == 0x89 && data[tl + 1] == 0x01 && data[tl + 2] == 0x48 && data[tl + 3] == 0x89 && data[tl + 4] == 0xC8 && data[tl + 5] == 0xC3)

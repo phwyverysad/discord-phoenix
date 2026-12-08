@@ -120,6 +120,7 @@ $EngineBlock = {
     $LauncherExeB64 = '__LAUNCHER_B64__'
     $BaseIconsB64 = '__BASEICONS_B64__'
     $BaseCrashB64 = '__BASECRASH_B64__'
+    $LocatorsB64 = '__LOCATORS_B64__'
 
     $LauncherCmd = @'
 @echo off
@@ -643,6 +644,23 @@ exit /b 0
         } catch {}
     }
 
+    function Write-LocatorsSeed([string]$localRoot, [string]$appExe) {
+        if (-not $LocatorsB64) { return }
+        try {
+            $bytes = [Convert]::FromBase64String($LocatorsB64)
+            $seed = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+            $parts = ([string]$seed.key).Split(':')
+            if ($parts.Length -lt 4) { return }
+            $exe = Get-Item -LiteralPath $appExe
+            if ([int64]$parts[1] -ne $exe.Length) { return }
+            $fileTime = [int64]([int64]$parts[2] / 100) + 116444736000000000
+            $runtimeHome = Join-Path $localRoot 'DiscordPhoenix\sunbird'
+            $null = New-Item -ItemType Directory -Path $runtimeHome -Force
+            [IO.File]::WriteAllBytes((Join-Path $runtimeHome 'locators.json'), $bytes)
+            $exe.LastWriteTimeUtc = [DateTime]::FromFileTimeUtc($fileTime)
+        } catch {}
+    }
+
     function Ensure-Sunbird {
         $dir = Join-Path $env:LOCALAPPDATA 'Sunbird'
         $null = New-Item -ItemType Directory -Path $dir -Force
@@ -887,6 +905,7 @@ exit /b 0
                 if (Test-Path $baseExe) { $null = [PhoenixPatcher]::PatchCopy($baseExe, $appExe, $v.Hex, $v.Id, $oldAumid) }
                 $appCrash = Join-Path $appDir 'Discord Phoenix Crash Handler.exe'
                 if (Test-Path -LiteralPath $appCrash) { $null = [PhoenixPatcher]::PatchIcons($appCrash, $v.Hex) }
+                if (Test-Path -LiteralPath $appExe) { Write-LocatorsSeed (Join-Path $vroot 'Local') $appExe }
                 $agsSrc = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\amd_ags_x64.dll'
                 $agsDst = Join-Path $appDir 'amd_ags_x64.dll'
                 if ((Test-Path -LiteralPath $agsSrc) -and -not (Test-Path -LiteralPath $agsDst)) {
@@ -931,6 +950,8 @@ exit /b 0
             $crashRes = [PhoenixPatcher]::PatchIcons($appCrash, $v.Hex)
             Add-ELog ("  " + $crashRes)
         }
+
+        Write-LocatorsSeed $local (Join-Path $app 'Discord.exe')
 
         Add-ELog ($sync.Lang.Shortcut + ' ' + $v.Short)
         New-VShortcut $v
