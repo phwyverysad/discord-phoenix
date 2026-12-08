@@ -827,7 +827,7 @@ $EngineBlock = {
 set "LOCALAPPDATA=%~dp0Local"
 set "APPDATA=%~dp0Roaming"
 set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
-start "" "%~sdp0Local\DiscordPhoenix\app\Discord.exe"
+start "" "%~sdp0Local\Sunbird\sunbird.exe"
 exit /b 0
 '@
 
@@ -836,7 +836,7 @@ exit /b 0
 set "LOCALAPPDATA=%~dp0Local"
 set "APPDATA=%~dp0Roaming"
 set "LIBDISCORD_DATA_DIR=%~dp0Local\DiscordPhoenix"
-start "" "%~sdp0Local\DiscordPhoenix\app\Discord.exe"
+start "" "%~sdp0Local\Sunbird\sunbird.exe"
 exit /b 0
 '@
 
@@ -1057,6 +1057,8 @@ exit /b 0
     function New-VShortcut($v) {
         $vroot = Get-VRoot $v.Slug
         $app = Join-Path $vroot 'Local\DiscordPhoenix\app\Discord.exe'
+        $sun = Join-Path $vroot 'Local\Sunbird\sunbird.exe'
+        $launch = if (Test-Path -LiteralPath $sun) { $sun } else { $app }
         $local = Join-Path $vroot 'Local'
         $roam = Join-Path $vroot 'Roaming'
         $data = Join-Path $vroot 'Local\DiscordPhoenix'
@@ -1068,7 +1070,7 @@ exit /b 0
         } catch {}
         $ini = Join-Path $launchDir ($v.Slug + '.ini')
         $cfg = @(
-            ('exe=' + $app),
+            ('exe=' + $launch),
             ('workdir=' + $vroot),
             ('local=' + $local),
             ('roaming=' + $roam),
@@ -1325,10 +1327,59 @@ exit /b 0
         } catch {}
     }
 
+    function Write-SunbirdConfig([string]$localRoot) {
+        $runtimeHome = Join-Path $localRoot 'DiscordPhoenix\sunbird'
+        try {
+            $null = New-Item -ItemType Directory -Path $runtimeHome -Force
+            $conf = @(
+                'onboarded=true',
+                'auto_start=false',
+                'start_minimized=false',
+                'auto_update=false',
+                'patch_build_expiry=false',
+                'developer_mode=false',
+                'hide_tray=true'
+            ) -join "`r`n"
+            Set-Content -LiteralPath (Join-Path $runtimeHome 'launcher.conf') -Value $conf -Encoding ASCII
+        } catch {}
+    }
+
+    function Ensure-Sunbird {
+        $dir = Join-Path $env:LOCALAPPDATA 'Sunbird'
+        $null = New-Item -ItemType Directory -Path $dir -Force
+        $inj = Join-Path $dir 'sunbird.exe'
+        $dll = Join-Path $dir 'phoenix.dll'
+        $injHash = '7D9BCBC9B9B14C2BD47731C3D90CAC7BA1DA4B0DF232E3578D462BBE374DBF56'
+        $dllHash = 'EE86F5562A927A27EA42B360A1C9EAACF6F693A235417EB2F817C24F54739469'
+        if (-not (Test-Path -LiteralPath $inj) -or ((Get-Item -LiteralPath $inj).Length -lt 400000)) {
+            try {
+                Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix-inject.exe' -OutFile $inj -UseBasicParsing -TimeoutSec 120
+                if ((Get-FileHash -LiteralPath $inj -Algorithm SHA256).Hash.ToUpper() -ne $injHash) { Remove-Item -LiteralPath $inj -Force -ErrorAction SilentlyContinue }
+            } catch {}
+        }
+        if (-not (Test-Path -LiteralPath $dll) -or ((Get-Item -LiteralPath $dll).Length -lt 20000000)) {
+            $ok = $false
+            try {
+                $aria = Ensure-Aria2
+                if ($aria) { $ok = Invoke-AriaDownload $aria $dll $dllHash @('https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix.dll') 30273536 }
+            } catch {}
+            if (-not $ok) {
+                try {
+                    $ProgressPreference = 'SilentlyContinue'
+                    Invoke-WebRequest -Uri 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/phoenix.dll' -OutFile $dll -UseBasicParsing -TimeoutSec 300
+                    if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToUpper() -ne $dllHash) { Remove-Item -LiteralPath $dll -Force -ErrorAction SilentlyContinue }
+                } catch {}
+            }
+        }
+        try { Set-Content -LiteralPath (Join-Path $dir 'launcher.conf') -Value ("auto_update=false`r`nhide_tray=true`r`n") -Encoding ASCII } catch {}
+        Write-SunbirdConfig $env:LOCALAPPDATA
+    }
+
     function Set-BaseReadyAumid {
         $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
         if (-not (Test-Path -LiteralPath $baseExe)) { return }
         Ensure-Ags (Split-Path -Parent $baseExe)
+        Ensure-Sunbird
         if ((Get-BaseAumid) -eq 'com.discord.phoenixbse') {
             try { $null = [PhoenixPatcher]::PatchGate($baseExe) } catch {}
             return
@@ -1521,6 +1572,7 @@ exit /b 0
 
     function Install-One($v) {
         $vroot = Get-VRoot $v.Slug
+        Ensure-Base
         if ($v.Main) {
             Ensure-Phoenix $v
             return
@@ -1541,6 +1593,12 @@ exit /b 0
                 if ((Test-Path -LiteralPath $agsSrc) -and -not (Test-Path -LiteralPath $agsDst)) {
                     Copy-Item -LiteralPath $agsSrc -Destination $agsDst -Force -ErrorAction SilentlyContinue
                 }
+                $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
+                $sunDir = Join-Path $vroot 'Local\Sunbird'
+                if ((Test-Path -LiteralPath $baseSun) -and -not (Test-Path -LiteralPath (Join-Path $sunDir 'sunbird.exe'))) {
+                    Copy-Tree $baseSun $sunDir
+                }
+                Write-SunbirdConfig (Join-Path $vroot 'Local')
             } catch {}
             try { New-VShortcut $v } catch {}
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
@@ -1553,11 +1611,15 @@ exit /b 0
 
         $local = Join-Path $vroot 'Local'
         $app = Join-Path $local 'DiscordPhoenix\app'
+        $sun = Join-Path $local 'Sunbird'
         $roam = Join-Path $vroot 'Roaming'
-        $null = New-Item -ItemType Directory -Path $app, $roam -Force
+        $null = New-Item -ItemType Directory -Path $app, $roam, $sun -Force
 
         Add-ELog ($sync.Lang.Copying + ' ' + $v.Short)
         Copy-Tree $baseApp $app -SkipExe
+        $baseSun = Join-Path $env:LOCALAPPDATA 'Sunbird'
+        if (Test-Path -LiteralPath $baseSun) { Copy-Tree $baseSun $sun }
+        Write-SunbirdConfig $local
 
         Set-Content -Path (Join-Path $vroot 'launcher.cmd') -Value $LauncherCmd -Encoding ASCII
         Set-Content -Path (Join-Path $vroot 'launcher-mods.cmd') -Value $ModsCmd -Encoding ASCII

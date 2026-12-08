@@ -94,6 +94,14 @@ function Find-VariantPath([string]$slug, [string]$leaf) {
     return $null
 }
 
+function Find-VariantFile([string]$slug, [string]$relative) {
+    foreach ($root in $roots) {
+        $path = Join-Path $root ($slug + '\' + $relative)
+        if (Test-Path -LiteralPath $path) { return $path }
+    }
+    return $null
+}
+
 Check 'native launcher exists' (Test-Path -LiteralPath $launcher)
 $sh = New-Object -ComObject WScript.Shell
 
@@ -104,12 +112,16 @@ foreach ($v in $variants) {
     $targetHue = [System.Drawing.ColorTranslator]::FromHtml('#' + $targetHex).GetHue()
     $exe = Find-VariantPath $slug 'Discord.exe'
     $crash = Find-VariantPath $slug 'Discord Phoenix Crash Handler.exe'
+    $sunExe = Find-VariantFile $slug 'Local\Sunbird\sunbird.exe'
+    $runtimeConf = Find-VariantFile $slug 'Local\DiscordPhoenix\sunbird\launcher.conf'
     $shortcut = Join-Path $startDir ($name + '.lnk')
     $ini = Join-Path $launchDir ($slug + '.ini')
 
     Write-Host ('--- ' + $name)
     Check ($name + ': exe exists') ($null -ne $exe)
     Check ($name + ': crash handler exists') ($null -ne $crash)
+    Check ($name + ': Sunbird loader exists') (Test-Path -LiteralPath $sunExe)
+    Check ($name + ': runtime bypasses onboarding') ((Test-Path -LiteralPath $runtimeConf) -and ((Get-Content -LiteralPath $runtimeConf -Raw) -match 'onboarded=true'))
     Check ($name + ': shortcut exists') (Test-Path -LiteralPath $shortcut)
     Check ($name + ': launcher config exists') (Test-Path -LiteralPath $ini)
 
