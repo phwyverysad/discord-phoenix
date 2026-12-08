@@ -304,6 +304,7 @@ public static class PhoenixPatcher
     const uint EnforcedRva = 0x471029;
     const uint ExpiryStateRva = 0x3BABE6;
     const uint ExpiryTailRva = 0x3BABE8;
+    const uint KrispHostRva = 0xE5D281B;
 
     private static string ApplyGate(byte[] data, List<Section> secs)
     {
@@ -330,7 +331,26 @@ public static class PhoenixPatcher
             exp = true;
         }
         if (exp) done |= 4;
-        return " gate=" + done;
+        int krisp = ApplyKrisp(data, secs);
+        return " gate=" + done + " krisp=" + krisp;
+    }
+
+    private static int ApplyKrisp(byte[] data, List<Section> secs)
+    {
+        int off = RvaToOff(secs, KrispHostRva);
+        if (off < 0 || off + 9 > data.Length) return 0;
+        if (data[off] == 0xC6 && data[off + 1] == 0x01 && data[off + 2] == 0x02 &&
+            data[off + 3] == 0xB8 && data[off + 4] == 0x02 && data[off + 5] == 0x00 &&
+            data[off + 6] == 0x00 && data[off + 7] == 0x00 && data[off + 8] == 0xC3) return 2;
+        if (data[off] == 0x55 && data[off + 1] == 0x41 && data[off + 2] == 0x57 &&
+            data[off + 3] == 0x41 && data[off + 4] == 0x56 && data[off + 5] == 0x56 &&
+            data[off + 6] == 0x57 && data[off + 7] == 0x53)
+        {
+            byte[] patched = { 0xC6, 0x01, 0x02, 0xB8, 0x02, 0x00, 0x00, 0x00, 0xC3 };
+            Array.Copy(patched, 0, data, off, 9);
+            return 1;
+        }
+        return 0;
     }
 
     private static List<Section> ParseSections(byte[] data)
@@ -1286,10 +1306,33 @@ exit /b 0
         return 'com.discord.libdiscord'
     }
 
+    function Ensure-Ags([string]$appDir) {
+        $dst = Join-Path $appDir 'amd_ags_x64.dll'
+        $expected = '482B241EA855FDD59AAA7687C385CE4165B5340857E6A0E6D15BA27ECB65EE70'
+        if ((Test-Path -LiteralPath $dst) -and ((Get-Item -LiteralPath $dst).Length -gt 100000)) {
+            try {
+                if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToUpper() -eq $expected) { return }
+            } catch {}
+        }
+        try {
+            $url = 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/amd_ags_x64.dll'
+            Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing -TimeoutSec 60
+            if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToUpper() -ne $expected) {
+                Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            } else {
+                Add-ELog 'AMD GPU library ready'
+            }
+        } catch {}
+    }
+
     function Set-BaseReadyAumid {
-        if ((Get-BaseAumid) -eq 'com.discord.phoenixbse') { return }
         $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
         if (-not (Test-Path -LiteralPath $baseExe)) { return }
+        Ensure-Ags (Split-Path -Parent $baseExe)
+        if ((Get-BaseAumid) -eq 'com.discord.phoenixbse') {
+            try { $null = [PhoenixPatcher]::PatchGate($baseExe) } catch {}
+            return
+        }
         try { $null = [PhoenixPatcher]::Patch($baseExe, $null, 'com.discord.phoenixbse', 'com.discord.libdiscord') } catch {}
         try {
             $marker = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\aumid.txt'
@@ -1493,6 +1536,11 @@ exit /b 0
                 if (Test-Path $baseExe) { $null = [PhoenixPatcher]::PatchCopy($baseExe, $appExe, $v.Hex, $v.Id, $oldAumid) }
                 $appCrash = Join-Path $appDir 'Discord Phoenix Crash Handler.exe'
                 if (Test-Path -LiteralPath $appCrash) { $null = [PhoenixPatcher]::PatchIcons($appCrash, $v.Hex) }
+                $agsSrc = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\amd_ags_x64.dll'
+                $agsDst = Join-Path $appDir 'amd_ags_x64.dll'
+                if ((Test-Path -LiteralPath $agsSrc) -and -not (Test-Path -LiteralPath $agsDst)) {
+                    Copy-Item -LiteralPath $agsSrc -Destination $agsDst -Force -ErrorAction SilentlyContinue
+                }
             } catch {}
             try { New-VShortcut $v } catch {}
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))

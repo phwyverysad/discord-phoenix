@@ -605,10 +605,33 @@ exit /b 0
         return 'com.discord.libdiscord'
     }
 
+    function Ensure-Ags([string]$appDir) {
+        $dst = Join-Path $appDir 'amd_ags_x64.dll'
+        $expected = '482B241EA855FDD59AAA7687C385CE4165B5340857E6A0E6D15BA27ECB65EE70'
+        if ((Test-Path -LiteralPath $dst) -and ((Get-Item -LiteralPath $dst).Length -gt 100000)) {
+            try {
+                if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToUpper() -eq $expected) { return }
+            } catch {}
+        }
+        try {
+            $url = 'https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/amd_ags_x64.dll'
+            Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing -TimeoutSec 60
+            if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToUpper() -ne $expected) {
+                Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            } else {
+                Add-ELog 'AMD GPU library ready'
+            }
+        } catch {}
+    }
+
     function Set-BaseReadyAumid {
-        if ((Get-BaseAumid) -eq 'com.discord.phoenixbse') { return }
         $baseExe = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'
         if (-not (Test-Path -LiteralPath $baseExe)) { return }
+        Ensure-Ags (Split-Path -Parent $baseExe)
+        if ((Get-BaseAumid) -eq 'com.discord.phoenixbse') {
+            try { $null = [PhoenixPatcher]::PatchGate($baseExe) } catch {}
+            return
+        }
         try { $null = [PhoenixPatcher]::Patch($baseExe, $null, 'com.discord.phoenixbse', 'com.discord.libdiscord') } catch {}
         try {
             $marker = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\aumid.txt'
@@ -812,6 +835,11 @@ exit /b 0
                 if (Test-Path $baseExe) { $null = [PhoenixPatcher]::PatchCopy($baseExe, $appExe, $v.Hex, $v.Id, $oldAumid) }
                 $appCrash = Join-Path $appDir 'Discord Phoenix Crash Handler.exe'
                 if (Test-Path -LiteralPath $appCrash) { $null = [PhoenixPatcher]::PatchIcons($appCrash, $v.Hex) }
+                $agsSrc = Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\amd_ags_x64.dll'
+                $agsDst = Join-Path $appDir 'amd_ags_x64.dll'
+                if ((Test-Path -LiteralPath $agsSrc) -and -not (Test-Path -LiteralPath $agsDst)) {
+                    Copy-Item -LiteralPath $agsSrc -Destination $agsDst -Force -ErrorAction SilentlyContinue
+                }
             } catch {}
             try { New-VShortcut $v } catch {}
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))

@@ -57,6 +57,7 @@ public static class PhoenixPatcher
     const uint EnforcedRva = 0x471029;
     const uint ExpiryStateRva = 0x3BABE6;
     const uint ExpiryTailRva = 0x3BABE8;
+    const uint KrispHostRva = 0xE5D281B;
 
     private static string ApplyGate(byte[] data, List<Section> secs)
     {
@@ -83,7 +84,26 @@ public static class PhoenixPatcher
             exp = true;
         }
         if (exp) done |= 4;
-        return " gate=" + done;
+        int krisp = ApplyKrisp(data, secs);
+        return " gate=" + done + " krisp=" + krisp;
+    }
+
+    private static int ApplyKrisp(byte[] data, List<Section> secs)
+    {
+        int off = RvaToOff(secs, KrispHostRva);
+        if (off < 0 || off + 9 > data.Length) return 0;
+        if (data[off] == 0xC6 && data[off + 1] == 0x01 && data[off + 2] == 0x02 &&
+            data[off + 3] == 0xB8 && data[off + 4] == 0x02 && data[off + 5] == 0x00 &&
+            data[off + 6] == 0x00 && data[off + 7] == 0x00 && data[off + 8] == 0xC3) return 2;
+        if (data[off] == 0x55 && data[off + 1] == 0x41 && data[off + 2] == 0x57 &&
+            data[off + 3] == 0x41 && data[off + 4] == 0x56 && data[off + 5] == 0x56 &&
+            data[off + 6] == 0x57 && data[off + 7] == 0x53)
+        {
+            byte[] patched = { 0xC6, 0x01, 0x02, 0xB8, 0x02, 0x00, 0x00, 0x00, 0xC3 };
+            Array.Copy(patched, 0, data, off, 9);
+            return 1;
+        }
+        return 0;
     }
 
     private static List<Section> ParseSections(byte[] data)
