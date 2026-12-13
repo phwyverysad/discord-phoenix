@@ -20,6 +20,10 @@ from the repo root and double-click it — no other files needed.
 
 Direct link: https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup-v2.exe
 
+[![VirusTotal scan](https://img.shields.io/badge/Scan_on-VirusTotal-39424e?style=for-the-badge&logo=virustotal)](https://www.virustotal.com/gui/file/0cc2210a6b36930418c4f42b7de6d0161fd9b2f327c46854f8e7296f70f69c75?nocache=1)
+
+> Check the file on VirusTotal before running it. Open-source installer (sources in this repo) — a few vendors may false-positive it.
+
 The setup EXE is the single-file GUI installer (the same interface as the
 one-line install above) compiled to a standalone executable with the 12-color
 wheel icon — about 700 KB and no console window. Double-click it to open the
