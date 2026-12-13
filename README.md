@@ -7,15 +7,12 @@ GUI installer for running **12 isolated Discord Phoenix profiles** side by side 
 ## One-line install
 
 ```powershell
-irm https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/phwyverysad/discord-phoenix/main/DiscordPhoenix.bat -OutFile "$env:TEMP\DiscordPhoenix.bat"; & "$env:TEMP\DiscordPhoenix.bat"
 ```
 
-This opens the latest **Lumen** interface (the same window as the setup EXE). To open the
-older WPF installer instead, add `-LegacyGui`:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -LegacyGui
-```
+This downloads the single-file installer (`DiscordPhoenix.bat`, PowerShell inside) and opens
+the WPF interface with the 12 Discord cards. You can also just download `DiscordPhoenix.bat`
+from the repo root and double-click it — no other files needed.
 
 ## Setup EXE
 
