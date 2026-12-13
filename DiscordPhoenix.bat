@@ -236,7 +236,7 @@ $Lang = @{
         ConfirmCount='จะลบ {0} ชุดออกจากเครื่องนี้'
         ConfirmWarn='โฟลเดอร์ ทางลัด และไฟล์ตั้งค่าของชุดเหล่านี้จะถูกลบถาวร'
         Remove='ลบออก'
-        RemoveAll='ลบทั้งหมด'; ConfirmAllTitle='ลบทุกอย่าง?'; ConfirmAllSub='ไฟล์ฐาน แอพทั้งหมด ทางลัด และข้อมูลจะถูกลบออกจากเครื่องนี้'; ConfirmAllWarn='ทุกอย่างจะถูกลบถาวร กู้คืนไม่ได้'
+        RemoveAll='ลบทั้งหมด'; ConfirmAllTitle='ลบทุกอย่าง?'; ConfirmAllSub='ไฟล์ฐาน แอพทั้งหมด ทางลัด และข้อมูลจะถูกลบออกจากเครื่องนี้'; ConfirmAllWarn='ทุกอย่างจะถูกลบถาวร กู้คืนไม่ได้'; IslandInstalling='กำลังติดตั้ง…'; IslandUninstalling='กำลังถอนการติดตั้ง…'; IslandDownloadingBase='กำลังดาวน์โหลดไฟล์ฐาน…'; IslandBaseReady='ไฟล์ฐานพร้อมแล้ว'; IslandPurged='ลบทั้งหมดเสร็จแล้ว'; IslandCancelled='ยกเลิกแล้ว'; IslandBaseMissing='ไม่พบไฟล์ฐาน'
     }
     EN = @{
         WindowTitle='Discord Phoenix - 12 Variants'; ConfirmUninstall='Uninstall the selected variants?'
@@ -256,7 +256,7 @@ $Lang = @{
         ConfirmCount='{0} variants will be removed from this PC'
         ConfirmWarn='Their folders, shortcuts and settings are deleted permanently.'
         Remove='Remove'
-        RemoveAll='Remove everything'; ConfirmAllTitle='Remove everything?'; ConfirmAllSub='Base files, all apps, shortcuts and data will be removed from this PC'; ConfirmAllWarn='Everything is deleted permanently and cannot be undone.'
+        RemoveAll='Remove everything'; ConfirmAllTitle='Remove everything?'; ConfirmAllSub='Base files, all apps, shortcuts and data will be removed from this PC'; ConfirmAllWarn='Everything is deleted permanently and cannot be undone.'; IslandInstalling='Installing…'; IslandUninstalling='Uninstalling…'; IslandDownloadingBase='Downloading base files…'; IslandBaseReady='Base files ready'; IslandPurged='Everything removed'; IslandCancelled='Cancelled'; IslandBaseMissing='Base files missing'
     }
 }
 $script:LangCode = 'EN'
@@ -688,7 +688,7 @@ function New-Card($v, [int]$idx = 0) {
     $card.Add_MouseLeftButtonUp({
         if ($script:Running) { return }
         $v2 = $this.Tag
-        if (-not (Test-BaseReady)) { $StatusText.Text = T 'DownloadBaseFirst'; return }
+        if (-not (Test-BaseReady)) { $StatusText.Text = T 'DownloadBaseFirst'; Show-IslandNotify (T 'DownloadBaseFirst') 'warn'; return }
         $p = $script:CardParts[$v2.Slug]
         if ($script:Selected.ContainsKey($v2.Slug)) {
             $script:Selected.Remove($v2.Slug)
@@ -807,6 +807,9 @@ function Refresh-AllCards {
     # Until the base files are ready every card stays locked: dimmed,
     # unclickable, and any selection is dropped. Download the base first.
     $script:BaseLocked = -not (Test-BaseReady)
+    $wasLocked = $script:PrevLocked
+    $script:PrevLocked = $script:BaseLocked
+    if ($script:BaseLocked -and -not $wasLocked -and -not $script:Running) { Show-IslandNotify (T 'IslandBaseMissing') 'warn' }
     if ($script:BaseLocked) {
         if (-not $script:Running) { $StatusText.Text = T 'DownloadBaseFirst' }        foreach ($slug in @($script:Selected.Keys)) {
             $p = $script:CardParts[$slug]
@@ -940,6 +943,8 @@ function Start-Engine([string]$action) {
     # Install and uninstall bring up their progress log on their own, like the
     # shipped installer; closing it leaves the job running (Cancel stays inside).
     if ($action -eq 'Install' -or $action -eq 'Uninstall' -or $action -eq 'PrepareBase' -or $action -eq 'PurgeAll') { Show-LogDialog }
+    $islandText = switch ($action) { 'Install' { T 'IslandInstalling' } 'Uninstall' { T 'IslandUninstalling' } 'PrepareBase' { T 'IslandDownloadingBase' } 'PurgeAll' { T 'RemoveAll' } default { $null } }
+    if ($islandText) { Show-IslandNotify $islandText 'working' }
 }
 
 $script:Timer = New-Object System.Windows.Threading.DispatcherTimer
@@ -983,13 +988,17 @@ $script:Timer.Add_Tick({
     $script:Running = $false
     if ($script:Cancelled) {
         $StatusText.Text = T 'Ready'
+        Show-IslandNotify (T 'IslandCancelled') 'warn'
         $StatusDot.Fill = BrushHash '#737373'
     } elseif ($s.Error) {
         $StatusText.Text = (T 'ErrorFmt') -f $s.Error
+        Show-IslandNotify $StatusText.Text 'error'
         $StatusDot.Fill = BrushHash '#E81123'
     } else {
         $StatusText.Text = if ($s.Action -eq 'Uninstall') { T 'UninstallDone' } elseif ($s.Action -eq 'PrepareBase' -or $s.Action -eq 'PurgeAll') { T 'Ready' } else { T 'InstallDone' }
         $script:LogFinalPct = 100
+        $doneText = if ($s.Action -eq 'PurgeAll') { T 'IslandPurged' } elseif ($s.Action -eq 'PrepareBase') { T 'IslandBaseReady' } else { $StatusText.Text }
+        Show-IslandNotify $doneText 'success'
         $StatusDot.Fill = BrushHash '#2E9E4F'
     }
     $script:Cancelled = $false
@@ -1624,6 +1633,11 @@ public static class WindowHider {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, IntPtr dwExtraInfo);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+    [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr hObject);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     static string[] _targets = new string[0];
     static WinEventDelegate _proc;
     static IntPtr _hook;
@@ -1640,7 +1654,18 @@ public static class WindowHider {
     public static void Stop() {
         _stop = true;
         _watchBrowsers = false;
+        _killTargets = new string[0];
         if (_threadId != 0) PostThreadMessage(_threadId, 0x0012, IntPtr.Zero, IntPtr.Zero);
+    }
+    static string[] _killTargets = new string[0];
+    public static void WatchKill(string[] pathSubstrings) {
+        _killTargets = pathSubstrings ?? new string[0];
+    }
+    static void TerminatePid(uint pid) {
+        try {
+            IntPtr h = OpenProcess(0x0001, false, pid);
+            if (h != IntPtr.Zero) { TerminateProcess(h, 1); CloseHandle(h); }
+        } catch {}
     }
     static volatile bool _watchBrowsers;
     static readonly HashSet<IntPtr> _browserSnapshot = new HashSet<IntPtr>();
@@ -1686,13 +1711,19 @@ public static class WindowHider {
                     var sb = new StringBuilder(len + 1);
                     GetWindowText(h, sb, sb.Capacity);
                     string title = sb.ToString();
-                    if (title.IndexOf("discord", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    if (title.IndexOf("discord", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("sign in", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        uint ignoredPid = 0;
+                        uint targetThread = GetWindowThreadProcessId(h, out ignoredPid);
+                        uint myThread = GetCurrentThreadId();
+                        bool attached = false;
+                        if (targetThread != 0 && targetThread != myThread) attached = AttachThreadInput(myThread, targetThread, true);
                         SetForegroundWindow(h);
                         Thread.Sleep(40);
                         keybd_event(0x11, 0, 0, IntPtr.Zero);
                         keybd_event(0x57, 0, 0, IntPtr.Zero);
                         keybd_event(0x57, 0, 2, IntPtr.Zero);
                         keybd_event(0x11, 0, 2, IntPtr.Zero);
+                        if (attached) AttachThreadInput(myThread, targetThread, false);
                     }
                 } catch {}
                 return true;
@@ -1717,12 +1748,20 @@ public static class WindowHider {
             GetWindowThreadProcessId(hwnd, out pid);
             if (pid == 0) return;
             string path = null;
-            try { using (Process p = Process.GetProcessById((int)pid)) { path = p.MainModule.FileName; } } catch { return; }
-            if (path == null) return;
+            string procName = null;
+            try { using (Process p = Process.GetProcessById((int)pid)) { procName = p.ProcessName; try { path = p.MainModule.FileName; } catch {} } } catch { return; }
+            if (path == null) {
+                if (_killTargets.Length > 0 && string.Equals(procName, "Discord", StringComparison.OrdinalIgnoreCase)) TerminatePid(pid);
+                return;
+            }
             if (_watchBrowsers && IsBrowserPath(path) && !_browserSnapshot.Contains(hwnd)) {
                 ShowWindow(hwnd, 0);
                 PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
                 return;
+            }
+            foreach (string kt in _killTargets) {
+                if (string.IsNullOrEmpty(kt)) continue;
+                if (path.IndexOf(kt, StringComparison.OrdinalIgnoreCase) >= 0) { TerminatePid(pid); return; }
             }
             foreach (string target in _targets) {
                 if (string.IsNullOrEmpty(target)) continue;
@@ -2560,6 +2599,7 @@ exit /b 0
                 try { [WindowHider]::HideByName(@('DiscordPhoenixSetup','windows-x64-setup','Setup','Discord')) } catch {}
             }
             try { [WindowHider]::WatchBrowsers() } catch {}
+            try { [WindowHider]::WatchKill(@($baseApp)) } catch {}
             $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru -WindowStyle Hidden
             $last = [DateTime]::Now
             while (-not $proc.HasExited) {
@@ -2599,12 +2639,14 @@ exit /b 0
                 }
                 throw $sync.Lang.NoBase
             }
-            for ($i = 0; $i -lt 40; $i++) {
+            for ($i = 0; $i -lt 60; $i++) {
                 try {
                     $apps = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) })
                     foreach ($a in $apps) { Stop-Process -Id $a.ProcessId -Force -ErrorAction SilentlyContinue }
                 } catch {}
-                Start-Sleep -Milliseconds 50
+                try { [WindowHider]::CloseDiscordTabs() } catch {}
+                try { [WindowHider]::HideByName(@('DiscordPhoenixSetup','windows-x64-setup','Setup','Discord')) } catch {}
+                Start-Sleep -Milliseconds 100
             }
             Remove-BaseAutoInstall
             Set-BaseReadyAumid
@@ -3088,6 +3130,10 @@ $RootBox.Add_TextChanged({ if ($script:CardParts.Count -gt 0) { Refresh-AllCards
 $Window.Add_Activated({
     try {
         if (-not $script:Ready -or $script:Running) { return }
+        if ($script:IslandWindow -and $script:IslandWindow.IsVisible) {
+            $script:IslandWindow.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $script:IslandWindow.ActualWidth) / 2)
+            $script:IslandWindow.Top = $Window.Top + 10
+        }
         if ((Get-InstalledSignature) -ne $script:LastSig) { Refresh-AllCards }
     } catch { Write-GuiError 'activated' $_ }
 })
@@ -3331,6 +3377,99 @@ function Refresh-LogDialog {
     }
     $d.TitleText.Text = if ($script:Running) { T 'Working' } else { $StatusText.Text }
     $d.ActionBtn.Content = if ($script:Running) { T 'Cancel' } else { T 'Close' }
+}
+
+# Dynamic-Island style toast: a dark pill sliding down from the top-center
+# of the primary screen, click-through, auto-dismisses. One at a time -
+# a new message replaces the current one and restarts its timer.
+function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
+    try {
+        if (-not $Text) { return }
+        if ($Text.Length -gt 64) { $Text = $Text.Substring(0, 63) + '…' }
+        if (-not ('IslandWin' -as [type])) {
+            try { Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int n); [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int n, int v);' -Name IslandWin -Namespace PhxIsland -ErrorAction Stop } catch {}
+        }
+        $glyph = [string][char]0xE896; $glyphBrush = '#FFFFFF'
+        if ($Kind -eq 'success') { $glyph = [string][char]0xE73E; $glyphBrush = '#4ADE80' }
+        elseif ($Kind -eq 'error') { $glyph = [string][char]0xE711; $glyphBrush = '#FF7A7A' }
+        elseif ($Kind -eq 'warn') { $glyph = [string][char]0xE7BA; $glyphBrush = '#FBBF24' }
+        if (-not $script:IslandWindow) {
+            $iw = New-Object Windows.Window
+            $iw.WindowStyle = 'None'; $iw.AllowsTransparency = $true
+            $iw.Background = [Windows.Media.Brushes]::Transparent
+            $iw.ResizeMode = 'NoResize'; $iw.ShowInTaskbar = $false
+            $iw.Topmost = $true; $iw.ShowActivated = $false
+            $iw.SizeToContent = 'Width'; $iw.Height = 38
+            $pill = New-Object Windows.Controls.Border
+            $pill.CornerRadius = New-Object Windows.CornerRadius(19)
+            $pill.Background = BrushHash '#262626'
+            $pill.Padding = New-Object Windows.Thickness(14, 0, 16, 0)
+            $pillShadow = New-Object Windows.Media.Effects.DropShadowEffect
+            $pillShadow.BlurRadius = 18; $pillShadow.ShadowDepth = 4; $pillShadow.Opacity = 0.25
+            $pillShadow.Color = [Windows.Media.Colors]::Black
+            $pill.Effect = $pillShadow
+            $iw.Content = $pill
+            $row = New-Object Windows.Controls.StackPanel
+            $row.Orientation = 'Horizontal'; $row.VerticalAlignment = 'Center'
+            $pill.Child = $row
+            $icon = New-Object Windows.Controls.TextBlock
+            $icon.FontFamily = New-Object Windows.Media.FontFamily('Segoe MDL2 Assets')
+            $icon.FontSize = 12; $icon.VerticalAlignment = 'Center'; $icon.Margin = New-Object Windows.Thickness(0, 0, 7, 0)
+            $row.Children.Add($icon) | Out-Null
+            $tb = New-Object Windows.Controls.TextBlock
+            $tb.FontSize = 12; $tb.FontWeight = 'SemiBold'; $tb.Foreground = BrushHash '#FFFFFF'
+            $tb.VerticalAlignment = 'Center'; $tb.TextTrimming = 'CharacterEllipsis'; $tb.MaxWidth = 360
+            $row.Children.Add($tb) | Out-Null
+            $script:IslandWindow = $iw; $script:IslandPill = $pill; $script:IslandIcon = $icon; $script:IslandText = $tb
+            $iw.Add_Loaded({
+                try {
+                    $hw = ([System.Windows.Interop.WindowInteropHelper]$script:IslandWindow).Handle
+                    $ex = [PhxIsland.IslandWin]::GetWindowLong($hw, -20)
+                    [void][PhxIsland.IslandWin]::SetWindowLong($hw, -20, ($ex -bor 0x20 -bor 0x8000000))
+                } catch {}
+                $script:IslandWindow.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $script:IslandWindow.ActualWidth) / 2)
+                $script:IslandWindow.Top = $Window.Top + 10
+            })
+        }
+        $iw2 = $script:IslandWindow
+        $script:IslandIcon.Text = $glyph
+        $script:IslandIcon.Foreground = BrushHash $glyphBrush
+        $script:IslandText.Text = $Text
+        if (-not $iw2.IsVisible) { $iw2.Show() }
+        if ($Window.IsVisible) {
+            $iw2.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $iw2.ActualWidth) / 2)
+            $iw2.Top = $Window.Top + 10
+        } else {
+            $wa2 = [System.Windows.SystemParameters]::WorkArea
+            $iw2.Left = $wa2.Left + [Math]::Max(0, ($wa2.Width - $iw2.ActualWidth) / 2)
+            $iw2.Top = $wa2.Top + 10
+        }
+        $pill2 = $script:IslandPill
+        $pill2.RenderTransform = New-Object Windows.Media.TranslateTransform(0, -18)
+        $pill2.Opacity = 0
+        $islEase = New-Object Windows.Media.Animation.QuarticEase; $islEase.EasingMode = 'EaseOut'
+        Play-Anim $pill2 'Opacity' 0 1 300 0 $islEase
+        Play-Anim $pill2 'RenderTransform.(TranslateTransform.Y)' -18 0 340 0 $islEase
+        if (-not $script:IslandTimer) {
+            $script:IslandTimer = New-Object Windows.Threading.DispatcherTimer
+            $script:IslandTimer.Interval = [TimeSpan]::FromMilliseconds(2600)
+            $script:IslandTimer.Add_Tick({
+                $script:IslandTimer.Stop()
+                $w3 = $script:IslandPill
+                if ($w3) {
+                    $hideEase = New-Object Windows.Media.Animation.QuarticEase; $hideEase.EasingMode = 'EaseIn'
+                    Play-Anim $w3 'Opacity' $null 0 260 0 $hideEase
+                    Play-Anim $w3 'RenderTransform.(TranslateTransform.Y)' $null -10 260 0 $hideEase
+                    $hideTimer = New-Object Windows.Threading.DispatcherTimer
+                    $hideTimer.Interval = [TimeSpan]::FromMilliseconds(240)
+                    $hideTimer.Add_Tick({ $hideTimer.Stop(); if ($script:IslandWindow) { $script:IslandWindow.Hide() } })
+                    $hideTimer.Start()
+                }
+            })
+        }
+        $script:IslandTimer.Stop()
+        $script:IslandTimer.Start()
+    } catch { Write-GuiError 'island' $_ }
 }
 
 function Show-LogDialog {
