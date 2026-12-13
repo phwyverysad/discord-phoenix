@@ -30,26 +30,18 @@ official Discord Phoenix base automatically (a one-time download), later
 variants reuse it. Runs on Windows 7 and newer (64-bit, PowerShell 5.1). The
 EXE is unsigned, so Windows SmartScreen may warn.
 
-## Release v.0.0.1 — one installer per variant
+## Release v.0.0.1
 
-All base files and a standalone installer for each of the 12 programs are in the
+The base payload files the installer downloads are in the
 [release](https://github.com/phwyverysad/discord-phoenix/releases/tag/v.0.0.1):
 
-- `DiscordPhoenix-Setup.exe`, `DiscordTitan-Setup.exe`, `DiscordHydra-Setup.exe`,
-  `DiscordValkyrie-Setup.exe`, `DiscordAtlas-Setup.exe`, `DiscordGriffin-Setup.exe`,
-  `DiscordOrion-Setup.exe`, `DiscordKraken-Setup.exe`, `DiscordGenesis-Setup.exe`,
-  `DiscordCerberus-Setup.exe`, `DiscordHelios-Setup.exe`, `DiscordChronos-Setup.exe`
 - `windows-x64-setup.exe` (official Discord Phoenix client), `DiscordPhoenixSetup.exe`
-  (setup engine), `phoenix.dll` (tray-hidden loader), `phoenix-inject.exe`, `install.ps1`
-  and `launcher.ps1`
+  (setup engine), `aria2c.exe`, `amd_ags_x64.dll`, `phoenix.dll` (tray-hidden loader),
+  `phoenix-inject.exe`, `install.ps1` and `launcher.ps1`
+- `DiscordPhoenixSetup-v2.exe` — the compiled single-file GUI installer (see Setup EXE above)
 
-Each variant setup is self-contained. On a fresh PC the first one prepares the official
-Discord Phoenix base automatically (one-time 261 MB download), then installs that variant.
-The Lumen sidebar also has a **Download base files** button for fetching the base before
-installing any card.
-
-On launch Lumen checks the base and shows a **Download the base first** prompt when it is
-missing; the 12 Discord cards stay locked until the base is ready.
+On a fresh PC the first install prepares the official Discord Phoenix base automatically
+(one-time 261 MB download), then installs the selected variants.
 
 The base download uses `aria2c` (16 connections, multiple mirrors, checksum verification)
 when it is available, with a normal HTTP fallback. If the base ever has to be prepared while
