@@ -3158,7 +3158,7 @@ $RootBox.Add_TextChanged({ if ($script:CardParts.Count -gt 0) { Refresh-AllCards
 $Window.Add_Activated({
     try {
         if (-not $script:Ready -or $script:Running) { return }
-        # (island pill lives inside the window and follows it automatically)
+        if ($script:IslandWindow -and $script:IslandWindow.IsVisible) { Move-IslandToMain }
         if ((Get-InstalledSignature) -ne $script:LastSig) { Refresh-AllCards }
     } catch { Write-GuiError 'activated' $_ }
 })
@@ -3169,11 +3169,16 @@ $script:WatchTimer = New-Object Windows.Threading.DispatcherTimer
 $script:WatchTimer.Interval = [TimeSpan]::FromSeconds(2)
 $script:WatchTimer.Add_Tick({
     try {
+        if ($script:IslandWindow -and $script:IslandWindow.IsVisible -and $script:IslandShownAt -and ((Get-Date) - $script:IslandShownAt).TotalSeconds -gt 4) {
+            try { $script:IslandTimer.Stop(); $script:IslandWindow.Hide() } catch {}
+            $script:IslandShownAt = $null
+        }
         if (-not $script:Ready -or $script:Running) { return }
         if ((Get-InstalledSignature) -ne $script:LastSig) { Refresh-AllCards }
     } catch { Write-GuiError 'watch' $_ }
 })
 $script:WatchTimer.Start()
+$Window.Add_LocationChanged({ try { if ($script:IslandWindow -and $script:IslandWindow.IsVisible) { Move-IslandToMain } } catch {} })
 
 $InstallBtn.Add_Click({ Start-Engine 'Install' })
 $UninstallBtn.Add_Click({ Start-Engine 'Uninstall' })
@@ -3407,6 +3412,21 @@ function Refresh-LogDialog {
 # Dynamic-Island style toast: a dark pill sliding down from the top-center
 # inside the main window, click-through, auto-dismisses. One at a time -
 # a new message replaces the current one and restarts its timer.
+function Move-IslandToMain {
+    try {
+        $iw3 = $script:IslandWindow
+        if (-not $iw3) { return }
+        if ($Window.IsVisible) {
+            $iw3.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $iw3.ActualWidth) / 2)
+            $iw3.Top = $Window.Top + 10
+        } else {
+            $wa = [System.Windows.SystemParameters]::WorkArea
+            $iw3.Left = $wa.Left + [Math]::Max(0, ($wa.Width - $iw3.ActualWidth) / 2)
+            $iw3.Top = $wa.Top + 10
+        }
+    } catch {}
+}
+
 function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
     try {
         if (-not $Text) { return }
@@ -3430,14 +3450,11 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             $pill.CornerRadius = New-Object Windows.CornerRadius(19)
             $pill.Background = BrushHash '#262626'
             $pill.Padding = New-Object Windows.Thickness(14, 0, 16, 0)
-            $pill.Height = 38
-            $pill.HorizontalAlignment = 'Center'; $pill.VerticalAlignment = 'Top'
-            $pill.Margin = New-Object Windows.Thickness(0, 8, 0, 0)
-            $pill.IsHitTestVisible = $false; $pill.Visibility = 'Collapsed'
             $pillShadow = New-Object Windows.Media.Effects.DropShadowEffect
             $pillShadow.BlurRadius = 18; $pillShadow.ShadowDepth = 4; $pillShadow.Opacity = 0.25
             $pillShadow.Color = [Windows.Media.Colors]::Black
             $pill.Effect = $pillShadow
+            $iw.Content = $pill
             $row = New-Object Windows.Controls.StackPanel
             $row.Orientation = 'Horizontal'; $row.VerticalAlignment = 'Center'
             $pill.Child = $row
@@ -3453,26 +3470,28 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             $tb.FontSize = 12; $tb.FontWeight = 'SemiBold'; $tb.Foreground = BrushHash '#FFFFFF'
             $tb.VerticalAlignment = 'Center'; $tb.TextTrimming = 'CharacterEllipsis'; $tb.MaxWidth = 360
             $row.Children.Add($tb) | Out-Null
-            $script:IslandPill = $pill; $script:IslandIcon = $icon; $script:IslandText = $tb
+            $script:IslandWindow = $iw; $script:IslandPill = $pill; $script:IslandIcon = $icon; $script:IslandText = $tb
             $script:IslandGeo = @{
                 working = [Windows.Media.Geometry]::Parse('M8,1.5 L8,9.5 M4.2,6.2 L8,10 L11.8,6.2 M2.5,13.5 L13.5,13.5')
                 success = [Windows.Media.Geometry]::Parse('M3,8.5 L6.5,12 L13,3.5')
                 warn    = [Windows.Media.Geometry]::Parse('M8,2.5 L14,13 L2,13 Z M8,7 L8,10 M8,11.8 L8,12')
                 error   = [Windows.Media.Geometry]::Parse('M4,4 L12,12 M12,4 L4,12')
             }
-            $pill.SetValue([Windows.Controls.Grid]::RowSpanProperty, 3)
-            [Windows.Controls.Panel]::SetZIndex($pill, 999)
-            $Window.Content.Children.Add($pill) | Out-Null
+            $iw.Add_Loaded({
+                try {
+                    $hw = ([System.Windows.Interop.WindowInteropHelper]$script:IslandWindow).Handle
+                    $ex = [PhxIsland.IslandWin]::GetWindowLong($hw, -20)
+                    [void][PhxIsland.IslandWin]::SetWindowLong($hw, -20, ($ex -bor 0x20 -bor 0x8000000))
+                } catch {}
+                Move-IslandToMain
+            })
         }
         $script:IslandIcon.Data = $script:IslandGeo[$geoKey]
         $script:IslandText.Text = $Text
+        $iw2 = $script:IslandWindow
+        if (-not $iw2.IsVisible) { $iw2.Show() }
+        Move-IslandToMain
         $pill2 = $script:IslandPill
-        $pill2.Visibility = 'Visible'
-        $pill2.RenderTransform = New-Object Windows.Media.TranslateTransform(0, -18)
-        $pill2.Opacity = 0
-        $islEase = New-Object Windows.Media.Animation.QuarticEase; $islEase.EasingMode = 'EaseOut'
-        Play-Anim $pill2 'Opacity' 0 1 300 0 $islEase
-        Play-Anim $pill2 'RenderTransform.(TranslateTransform.Y)' -18 0 340 0 $islEase
         if (-not $script:IslandTimer) {
             $script:IslandTimer = New-Object Windows.Threading.DispatcherTimer
             $script:IslandTimer.Interval = [TimeSpan]::FromMilliseconds(2600)
@@ -3480,28 +3499,35 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
                 try {
                     $script:IslandTimer.Stop()
                     $w3 = $script:IslandPill
+                    if (-not $script:IslandHideTimer) {
+                        $script:IslandHideTimer = New-Object Windows.Threading.DispatcherTimer
+                        $script:IslandHideTimer.Interval = [TimeSpan]::FromMilliseconds(240)
+                        $script:IslandHideTimer.Add_Tick({
+                            try {
+                                $script:IslandHideTimer.Stop()
+                                if ($script:IslandWindow) { $script:IslandWindow.Hide() }
+                                $script:IslandShownAt = $null
+                            } catch {}
+                        })
+                    }
+                    $script:IslandHideTimer.Stop()
+                    $script:IslandHideTimer.Start()
                     if ($w3) {
                         $hideEase = New-Object Windows.Media.Animation.QuarticEase; $hideEase.EasingMode = 'EaseIn'
                         Play-Anim $w3 'Opacity' $null 0 260 0 $hideEase
                         Play-Anim $w3 'RenderTransform.(TranslateTransform.Y)' $null -10 260 0 $hideEase
-                        if (-not $script:IslandHideTimer) {
-                            $script:IslandHideTimer = New-Object Windows.Threading.DispatcherTimer
-                            $script:IslandHideTimer.Interval = [TimeSpan]::FromMilliseconds(240)
-                            $script:IslandHideTimer.Add_Tick({
-                                try {
-                                    $script:IslandHideTimer.Stop()
-                                    if ($script:IslandPill) { $script:IslandPill.Visibility = 'Collapsed' }
-                                } catch {}
-                            })
-                        }
-                        $script:IslandHideTimer.Stop()
-                        $script:IslandHideTimer.Start()
                     }
                 } catch { Write-GuiError 'island tick' $_ }
             })
         }
+        $script:IslandShownAt = Get-Date
         $script:IslandTimer.Stop()
         $script:IslandTimer.Start()
+        $pill2.RenderTransform = New-Object Windows.Media.TranslateTransform(0, -18)
+        $pill2.Opacity = 0
+        $islEase = New-Object Windows.Media.Animation.QuarticEase; $islEase.EasingMode = 'EaseOut'
+        Play-Anim $pill2 'Opacity' 0 1 300 0 $islEase
+        Play-Anim $pill2 'RenderTransform.(TranslateTransform.Y)' -18 0 340 0 $islEase
     } catch { Write-GuiError 'island' $_ }
 }
 
