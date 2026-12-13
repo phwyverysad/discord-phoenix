@@ -947,7 +947,7 @@ $script:Timer.Add_Tick({
         $StatusText.Text = (T 'ErrorFmt') -f $s.Error
         $StatusDot.Fill = BrushHash '#E81123'
     } else {
-        $StatusText.Text = if ($s.Action -eq 'Uninstall') { T 'UninstallDone' } else { T 'InstallDone' }
+        $StatusText.Text = if ($s.Action -eq 'Uninstall') { T 'UninstallDone' } elseif ($s.Action -eq 'PrepareBase') { T 'Ready' } else { T 'InstallDone' }
         $StatusDot.Fill = BrushHash '#2E9E4F'
     }
     $script:Cancelled = $false
@@ -1557,8 +1557,10 @@ if (-not ('PhoenixPatcher' -as [type])) {
 
 $HiderCs = @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 public static class WindowHider {
     delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
@@ -1572,6 +1574,13 @@ public static class WindowHider {
     [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG lpMsg);
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, IntPtr dwExtraInfo);
     static string[] _targets = new string[0];
     static WinEventDelegate _proc;
     static IntPtr _hook;
@@ -1587,7 +1596,65 @@ public static class WindowHider {
     }
     public static void Stop() {
         _stop = true;
+        _watchBrowsers = false;
         if (_threadId != 0) PostThreadMessage(_threadId, 0x0012, IntPtr.Zero, IntPtr.Zero);
+    }
+    static volatile bool _watchBrowsers;
+    static readonly HashSet<IntPtr> _browserSnapshot = new HashSet<IntPtr>();
+    static readonly string[] _browsers = new string[] { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe" };
+    static bool IsBrowserPath(string path) {
+        if (string.IsNullOrEmpty(path)) return false;
+        string fn = System.IO.Path.GetFileName(path);
+        foreach (string b in _browsers) if (string.Equals(fn, b, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+    public static void WatchBrowsers() {
+        try {
+            _browserSnapshot.Clear();
+            EnumWindows(delegate(IntPtr h, IntPtr l) {
+                uint pid; GetWindowThreadProcessId(h, out pid);
+                if (pid == 0) return true;
+                try { using (Process p = Process.GetProcessById((int)pid)) { string path = null; try { path = p.MainModule.FileName; } catch {} if (IsBrowserPath(path)) _browserSnapshot.Add(h); } } catch {}
+                return true;
+            }, IntPtr.Zero);
+        } catch {}
+        _watchBrowsers = true;
+    }
+    public static void HideByName(string[] names) {
+        foreach (string n in names) {
+            try {
+                foreach (Process p in Process.GetProcessesByName(n)) {
+                    try { IntPtr h = p.MainWindowHandle; if (h != IntPtr.Zero) ShowWindow(h, 0); } catch {}
+                }
+            } catch {}
+        }
+    }
+    public static void CloseDiscordTabs() {
+        try {
+            EnumWindows(delegate(IntPtr h, IntPtr l) {
+                try {
+                    uint pid; GetWindowThreadProcessId(h, out pid);
+                    if (pid == 0) return true;
+                    string path = null;
+                    try { using (Process p = Process.GetProcessById((int)pid)) { path = p.MainModule.FileName; } } catch { return true; }
+                    if (!IsBrowserPath(path)) return true;
+                    int len = GetWindowTextLength(h);
+                    if (len <= 0) return true;
+                    var sb = new StringBuilder(len + 1);
+                    GetWindowText(h, sb, sb.Capacity);
+                    string title = sb.ToString();
+                    if (title.IndexOf("discord", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        SetForegroundWindow(h);
+                        Thread.Sleep(40);
+                        keybd_event(0x11, 0, 0, IntPtr.Zero);
+                        keybd_event(0x57, 0, 0, IntPtr.Zero);
+                        keybd_event(0x57, 0, 2, IntPtr.Zero);
+                        keybd_event(0x11, 0, 2, IntPtr.Zero);
+                    }
+                } catch {}
+                return true;
+            }, IntPtr.Zero);
+        } catch {}
     }
     static void Pump() {
         _threadId = GetCurrentThreadId();
@@ -1609,6 +1676,11 @@ public static class WindowHider {
             string path = null;
             try { using (Process p = Process.GetProcessById((int)pid)) { path = p.MainModule.FileName; } } catch { return; }
             if (path == null) return;
+            if (_watchBrowsers && IsBrowserPath(path) && !_browserSnapshot.Contains(hwnd)) {
+                ShowWindow(hwnd, 0);
+                PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                return;
+            }
             foreach (string target in _targets) {
                 if (string.IsNullOrEmpty(target)) continue;
                 if (path.StartsWith(target, StringComparison.OrdinalIgnoreCase) || path.IndexOf(target, StringComparison.OrdinalIgnoreCase) >= 0) {
@@ -1621,7 +1693,7 @@ public static class WindowHider {
 }
 '@
 if (-not ('WindowHider' -as [type])) {
-    try { Add-Type -TypeDefinition $HiderCs -ReferencedAssemblies System.Diagnostics -ErrorAction SilentlyContinue } catch {}
+    try { Add-Type -TypeDefinition $HiderCs -ReferencedAssemblies System.dll -ErrorAction Stop } catch { try { Add-Type -TypeDefinition $HiderCs -ErrorAction SilentlyContinue } catch {} }
 }
 
 
@@ -1707,6 +1779,38 @@ exit /b 0
             if (Test-FileHash $canon 'BE2099C214F63A3CB4954B09A0BECD6E2E34660B886D4C898D260FEBFE9D70C2') { $aria = $canon }
             else { try { $aria = Ensure-Aria2 } catch {} }
             if ($aria) { try { $ok = Invoke-AriaDownload $aria $dest $row.Sha256 $row.Urls $row.Size } catch {} }
+        }
+        if (-not $ok -and $row.Size -ge 10MB) {
+            Add-ELog ('Downloading ' + $Name + ' with BITS...')
+            Import-Module BitsTransfer -ErrorAction SilentlyContinue
+            $lastBitsLog = [DateTime]::Now; $lastBitsBytes = [int64]0
+            foreach ($u in $row.Urls) {
+                $job = $null
+                try {
+                    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath ($dest + '.aria2') -Force -ErrorAction SilentlyContinue
+                    $job = Start-BitsTransfer -Source $u -Destination $dest -Priority High -Description 'Discord Phoenix payload' -Asynchronous -ErrorAction Stop
+                    while ($job.JobState -eq 'Connecting' -or $job.JobState -eq 'Transferring' -or $job.JobState -eq 'Queued') {
+                        try {
+                            $sync.DlBytes = [int64]$job.BytesTransferred
+                            if ($job.BytesTotal -gt 0) { $sync.DlTotal = [int64]$job.BytesTotal }
+                            $nowB = [DateTime]::Now
+                            $secsB = ($nowB - $lastBitsLog).TotalSeconds
+                            if ($secsB -ge 1 -and $job.BytesTransferred -gt $lastBitsBytes) { $sync.DlSpeed = ($job.BytesTransferred - $lastBitsBytes) / 1MB / $secsB; $lastBitsBytes = [int64]$job.BytesTransferred; $lastBitsLog = $nowB }
+                        } catch {}
+                        Start-Sleep -Milliseconds 400
+                    }
+                    if ($job.JobState -eq 'Transferred') {
+                        Complete-BitsTransfer -BitsJob $job
+                        if (Test-FileHash $dest $row.Sha256) { $ok = $true; break }
+                    } else {
+                        throw ('BITS state: ' + $job.JobState)
+                    }
+                } catch {
+                    Add-ELog ('BITS failed: ' + $_.Exception.Message)
+                    if ($job) { try { Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue } catch {} }
+                }
+            }
         }
         if (-not $ok) {
             $timeout = 300
@@ -2371,7 +2475,8 @@ exit /b 0
             $setup = $null
             if ($sync.ScriptRoot) {
                 $candidate = Join-Path $sync.ScriptRoot 'DiscordPhoenixSetup.exe'
-                if (Test-Path $candidate) { $setup = $candidate }
+                $engineRow = $PayloadManifest | Where-Object { $_.Name -eq 'DiscordPhoenixSetup.exe' } | Select-Object -First 1
+                if ((Test-Path $candidate) -and $engineRow -and (Test-FileHash $candidate $engineRow.Sha256)) { $setup = $candidate }
             }
             if (-not $setup) {
                 Add-ELog $sync.Lang.DownloadingBase
@@ -2394,7 +2499,10 @@ exit /b 0
             $browserPidsBefore = @(Get-Process chrome,msedge,firefox,brave,opera -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
             $closeNewBrowsers = {
                 try { Get-Process chrome,msedge,firefox,brave,opera -ErrorAction SilentlyContinue | Where-Object { $browserPidsBefore -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue } catch {}
+                try { [WindowHider]::CloseDiscordTabs() } catch {}
+                try { [WindowHider]::HideByName(@('DiscordPhoenixSetup','windows-x64-setup','Setup','Discord')) } catch {}
             }
+            try { [WindowHider]::WatchBrowsers() } catch {}
             $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru -WindowStyle Hidden
             $last = [DateTime]::Now
             while (-not $proc.HasExited) {
