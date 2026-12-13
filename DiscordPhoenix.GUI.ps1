@@ -41,7 +41,7 @@ Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Xaml
 Add-Type -AssemblyName System.Windows.Forms
 
-$ScriptRoot = Split-Path -Parent $PSCommandPath
+$ScriptRoot = if ($PSCommandPath) { Split-Path -Parent $PSCommandPath } elseif ($PSScriptRoot) { $PSScriptRoot } else { [Environment]::CurrentDirectory }
 
 # --- Embedded icons (base64 PNG) ---
 $Icons = @{
@@ -2635,8 +2635,9 @@ exit /b 0
 }
 
 $sysIssues = @()
-if ([Environment]::OSVersion.Version.Major -lt 10) {
-    $sysIssues += ("Windows 10 64-bit or newer is required (this PC: " + [Environment]::OSVersion.VersionString + ")")
+$osv = [Environment]::OSVersion.Version
+if ($osv.Major -lt 6 -or ($osv.Major -eq 6 -and $osv.Minor -lt 1)) {
+    $sysIssues += ("Windows 7 or newer is required (this PC: " + [Environment]::OSVersion.VersionString + ")")
 }
 if (-not [Environment]::Is64BitOperatingSystem) {
     $sysIssues += 'A 64-bit version of Windows is required.'
@@ -2668,7 +2669,7 @@ if ($RemoveBase) {
         Progress = 0
         Total = 0
         PatcherCs = $PatcherCs
-        ScriptRoot = $PSScriptRoot
+        ScriptRoot = $ScriptRoot
         BaseChecked = $false
         SkipExclusions = $true
     })
@@ -2690,7 +2691,7 @@ if ($PrepareBase) {
         Progress = 0
         Total = 0
         PatcherCs = $PatcherCs
-        ScriptRoot = $PSScriptRoot
+        ScriptRoot = $ScriptRoot
         BaseChecked = $false
         SkipExclusions = [bool]$SkipDefenderExclusion
     })
@@ -2720,7 +2721,7 @@ if ($Install -or $Uninstall -or $NoGui) {
         Progress = 0
         Total = 0
         PatcherCs = $PatcherCs
-        ScriptRoot = $PSScriptRoot
+        ScriptRoot = $ScriptRoot
         BaseChecked = $false
         SkipExclusions = [bool]$SkipDefenderExclusion
     })
