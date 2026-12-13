@@ -214,7 +214,7 @@ $Lang = @{
         ErrorFmt='ผิดพลาด: {0}'; Install='ติดตั้งที่เลือก'; Uninstall='ถอนการติดตั้ง'
         DeleteBase='ลบไฟล์ฐาน'; OpenLog='เปิดบันทึก'; SelectedTitle='รายการที่เลือก'
         NothingSelected="ยังไม่ได้เลือกรายการ`nเลือกการ์ดเพื่อเริ่มต้น"
-        PrepareBaseButton='ดาวน์โหลดไฟล์ฐาน'; Session='เซสชัน'; SearchPlaceholder='ค้นหาแอปและเครื่องมือ... (Ctrl+K)'
+        PrepareBaseButton='ดาวน์โหลดไฟล์ฐาน'; DownloadBaseFirst='ดาวน์โหลดไฟล์ฐานก่อนติดตั้งแอพ'; DownloadingFmt='กำลังดาวน์โหลด {0}'; Session='เซสชัน'; SearchPlaceholder='ค้นหาแอปและเครื่องมือ... (Ctrl+K)'
         SectionDiscord='ดิสคอร์ด'; FilterAll='ทั้งหมด'; CountItems='{0} รายการ'
         Installed='ติดตั้งแล้ว'; Failed='ล้มเหลว'; Cancel='ยกเลิก'; Close='ปิด'; Browse='เลือก...'
         Root='โฟลเดอร์ติดตั้ง'; NoLogYet='ยังไม่มีบันทึก — เริ่มติดตั้งหรือถอนการติดตั้งเพื่อดูบันทึกที่นี่'
@@ -233,7 +233,7 @@ $Lang = @{
         ErrorFmt='Error: {0}'; Install='Install selected'; Uninstall='Uninstall'
         DeleteBase='Delete base files'; OpenLog='Open log'; SelectedTitle='Selected items'
         NothingSelected="Nothing selected yet`nPick a card to get started"
-        PrepareBaseButton='Download base files'; Session='Session'; SearchPlaceholder='Search apps and tools... (Ctrl+K)'
+        PrepareBaseButton='Download base files'; DownloadBaseFirst='Download the base files first'; DownloadingFmt='Downloading {0}'; Session='Session'; SearchPlaceholder='Search apps and tools... (Ctrl+K)'
         SectionDiscord='Discord'; FilterAll='All'; CountItems='{0} items'
         Installed='Installed'; Failed='Failed'; Cancel='Cancel'; Close='Close'; Browse='Browse...'
         Root='Install folder'; NoLogYet='No log entries yet - install or uninstall something to see the log here'
@@ -583,11 +583,10 @@ function New-Card($v, [int]$idx = 0) {
     $ring.BorderBrush = BrushHash '#262626'
     $ring.Visibility = 'Collapsed'
     $ring.RenderTransformOrigin = New-Object Windows.Point(0.5, 0.5)
-    $ring.RenderTransform = New-Object Windows.Media.ScaleTransform(0.96, 0.96)
+    $ring.RenderTransform = New-Object Windows.Media.ScaleTransform(1, 1)
     $card.Effect = New-Object Windows.Media.Effects.DropShadowEffect
     $card.Effect.Color = [Windows.Media.Color]::FromArgb(255, 0, 0, 0)
     $card.Effect.BlurRadius = 18; $card.Effect.ShadowDepth = 4; $card.Effect.Opacity = 0
-    $grid.Children.Add($ring) | Out-Null
     # installed left bar (flush, slim)
     if ($installed) {
         $bar = New-Object Windows.Controls.Border
@@ -597,6 +596,8 @@ function New-Card($v, [int]$idx = 0) {
         $bar.HorizontalAlignment = 'Left'; $bar.VerticalAlignment = 'Stretch'
         $grid.Children.Add($bar) | Out-Null
     }
+    # ring last so it frames the full card edge (over the tint and left bar)
+    $grid.Children.Add($ring) | Out-Null
 
     $content = New-Object Windows.Controls.Grid
     $content.Margin = New-Object Windows.Thickness(16)
@@ -663,10 +664,11 @@ function New-Card($v, [int]$idx = 0) {
     $cat.Tag = 'category'
     $foot.Children.Add($cat) | Out-Null
 
-    $script:CardParts[$v.Slug] = @{ Ring = $ring; Check = $check; Circle = $ell; Badge = $badge; Cat = $cat; Card = $card; Variant = $v }
+    $script:CardParts[$v.Slug] = @{ Ring = $ring; Check = $check; Circle = $ell; Badge = $badge; Cat = $cat; Card = $card; Content = $content; Variant = $v }
     $card.Add_MouseLeftButtonUp({
         if ($script:Running) { return }
         $v2 = $this.Tag
+        if (-not (Test-BaseReady) -and -not (Test-Installed $v2 $RootBox.Text)) { $StatusText.Text = T 'DownloadBaseFirst'; return }
         $p = $script:CardParts[$v2.Slug]
         if ($script:Selected.ContainsKey($v2.Slug)) {
             $script:Selected.Remove($v2.Slug)
@@ -754,7 +756,7 @@ function Update-Sidebar {
 }
 
 function Update-ActionButtons {
-    $InstallBtn.IsEnabled = (-not $script:Running) -and ($script:Selected.Count -gt 0)
+    $InstallBtn.IsEnabled = (-not $script:Running) -and ($script:Selected.Count -gt 0) -and (Test-BaseReady)
     $anyInstalled = $false
     foreach ($slug in $script:Selected.Keys) {
         $p = $script:CardParts[$slug]
@@ -778,11 +780,33 @@ function Refresh-AllCards {
     }
     foreach ($slug in @($script:Selected.Keys)) {
         $p = $script:CardParts[$slug]
-        if ($p) { $p.Ring.Visibility = 'Visible'; $p.Check.Visibility = 'Visible'; $p.Check.RenderTransform = New-Object Windows.Media.ScaleTransform(1, 1); $p.Circle.Fill = BrushHash '#262626'; $p.Circle.Stroke = BrushHash '#262626' }
+        if ($p) { $p.Ring.Visibility = 'Visible'; $p.Ring.RenderTransform = New-Object Windows.Media.ScaleTransform(1, 1); $p.Check.Visibility = 'Visible'; $p.Check.RenderTransform = New-Object Windows.Media.ScaleTransform(1, 1); $p.Circle.Fill = BrushHash '#262626'; $p.Circle.Stroke = BrushHash '#262626' }
+    }
+    # Until the base files are ready, not-yet-installed cards stay locked:
+    # dimmed, unclickable for install, and dropped from the selection.
+    # Already-installed cards remain selectable so they can be uninstalled.
+    $script:BaseLocked = -not (Test-BaseReady)
+    if ($script:BaseLocked) {
+        if (-not $script:Running) { $StatusText.Text = T 'DownloadBaseFirst' }
+        foreach ($slug in @($script:Selected.Keys)) {
+            $p = $script:CardParts[$slug]
+            if ($p -and -not (Test-Installed $p.Variant $RootBox.Text)) {
+                $script:Selected.Remove($slug)
+                $p.Ring.Visibility = 'Collapsed'; $p.Check.Visibility = 'Collapsed'
+                $p.Circle.Fill = BrushHash '#FFFFFF'; $p.Circle.Stroke = BrushHash '#D6D6D6'
+            }
+        }
+    }
+    foreach ($slug in $script:CardParts.Keys) {
+        $p = $script:CardParts[$slug]
+        $lockedCard = $script:BaseLocked -and -not (Test-Installed $p.Variant $RootBox.Text)
+        if ($p.Content) { $p.Content.Opacity = if ($lockedCard) { 0.45 } else { 1 } }
+        $p.Card.Cursor = if ($lockedCard) { [Windows.Input.Cursors]::Arrow } else { [Windows.Input.Cursors]::Hand }
     }
     Apply-Language
     Apply-Search
     Update-Sidebar
+    Update-ActionButtons
     $script:LastSig = Get-InstalledSignature
 }
 
@@ -839,7 +863,7 @@ function Stop-Engine {
 function Start-Engine([string]$action) {
     if ($script:Running) { return }
     $slugs = @($script:Selected.Keys)
-    if ($slugs.Count -eq 0) { Add-Log (T 'SelectOne'); return }
+    if (($action -eq 'Install' -or $action -eq 'Uninstall') -and $slugs.Count -eq 0) { Add-Log (T 'SelectOne'); return }
     if ($action -eq 'Uninstall') {
         $picked = @()
         foreach ($slug in $slugs) {
@@ -866,6 +890,10 @@ function Start-Engine([string]$action) {
         Error = $null
         Progress = 0
         Total = 0
+        DlBytes = [int64]0
+        DlTotal = [int64]0
+        DlSpeed = 0.0
+        DlName = ''
         PatcherCs = $PatcherCs
         ScriptRoot = $ScriptRoot
         BaseChecked = $false
@@ -882,7 +910,7 @@ function Start-Engine([string]$action) {
     $script:Timer.Start()
     # Install and uninstall bring up their progress log on their own, like the
     # shipped installer; closing it leaves the job running (Cancel stays inside).
-    if ($action -eq 'Install' -or $action -eq 'Uninstall') { Show-LogDialog }
+    if ($action -eq 'Install' -or $action -eq 'Uninstall' -or $action -eq 'PrepareBase') { Show-LogDialog }
 }
 
 $script:Timer = New-Object System.Windows.Threading.DispatcherTimer
@@ -896,7 +924,9 @@ $script:Timer.Add_Tick({
         $s.Logs.RemoveAt(0)
         Add-Log $entry
     }
-    if ($s.Total -gt 0 -and $SessTrack.ActualWidth -gt 0) {
+    if ($s.DlTotal -gt 0 -and $SessTrack.ActualWidth -gt 0) {
+        $SessFill.Width = $SessTrack.ActualWidth * [Math]::Min(100, $s.DlBytes * 100.0 / $s.DlTotal) / 100.0
+    } elseif ($s.Total -gt 0 -and $SessTrack.ActualWidth -gt 0) {
         $pct = [Math]::Min(100, ($s.Progress / $s.Total) * 100)
         $SessFill.Width = $SessTrack.ActualWidth * $pct / 100.0
     }
@@ -1669,6 +1699,7 @@ exit /b 0
         }
         if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue }
         Add-ELog ('Downloading ' + $Name + '...')
+        try { $sync.DlName = $Name; $sync.DlTotal = [int64]$row.Size; $sync.DlBytes = 0; $sync.DlSpeed = 0.0 } catch {}
         $ok = $false
         if ($Name -ne 'aria2c.exe') {
             $aria = $null
@@ -1851,6 +1882,13 @@ exit /b 0
                     $lastSize = $size
                     $lastGrowth = $now
                 }
+                try {
+                    $sync.DlBytes = [int64]$size
+                    if ($totalBytes -gt 0) { $sync.DlTotal = [int64]$totalBytes }
+                    $sync.DlName = Split-Path -Leaf $dest
+                    $secsNow = ($now - $lastLog).TotalSeconds
+                    if ($secsNow -ge 1 -and $size -gt $lastLoggedSize) { $sync.DlSpeed = ($size - $lastLoggedSize) / 1MB / $secsNow }
+                } catch {}
                 if (($now - $lastGrowth).TotalSeconds -ge 30 -and ($now - $start).TotalSeconds -ge 20) {
                     Add-ELog ('aria2: stalled at {0:N0} MB - trying another connection' -f [Math]::Round($size / 1MB))
                     try { $p.Kill() } catch {}
@@ -2298,8 +2336,10 @@ exit /b 0
             try {
                 $targets = @(
                     (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'),
-                    (Join-Path $env:LOCALAPPDATA 'phwyverysad\aria2c.exe'),
+                    (Join-Path $env:LOCALAPPDATA 'phwyverysad'),
                     (Join-Path $env:TEMP 'DiscordPhoenixSetup.exe'),
+                    (Join-Path $env:TEMP 'windows-x64-setup.exe'),
+                    $env:TEMP,
                     'DiscordPhoenixSetup.exe'
                 )
                 [WindowHider]::Start($targets)
@@ -2349,6 +2389,12 @@ exit /b 0
             $baseExe = Join-Path $baseApp 'Discord.exe'
             $holdExe = Join-Path $baseApp 'Discord.exe.setup-hold'
             try { Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\aumid.txt') -Force -ErrorAction SilentlyContinue } catch {}
+            # Browsers already running stay untouched; instances the setup/app
+            # spawns during the silent base install get closed right away.
+            $browserPidsBefore = @(Get-Process chrome,msedge,firefox,brave,opera -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+            $closeNewBrowsers = {
+                try { Get-Process chrome,msedge,firefox,brave,opera -ErrorAction SilentlyContinue | Where-Object { $browserPidsBefore -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue } catch {}
+            }
             $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru -WindowStyle Hidden
             $last = [DateTime]::Now
             while (-not $proc.HasExited) {
@@ -2362,6 +2408,7 @@ exit /b 0
                 try {
                     Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
                 } catch {}
+                & $closeNewBrowsers
                 Start-Sleep -Milliseconds 50
                 if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
                     Add-ELog $sync.Lang.WaitingBase
@@ -2373,6 +2420,10 @@ exit /b 0
             }
             $grace = [DateTime]::Now.AddMinutes(5)
             while ([DateTime]::Now -lt $grace) {
+                & $closeNewBrowsers
+                try {
+                    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+                } catch {}
                 if (Test-Path (Join-Path $baseApp 'Discord.exe')) { break }
                 Start-Sleep -Seconds 2
             }
@@ -2999,7 +3050,10 @@ function Refresh-LogDialog {
     $d.LogBox.ScrollToEnd()
     # progress: glide toward the target percent instead of jumping per step
     $pct = $script:LogPct
-    $indeterminate = ($script:Running -and $null -eq $pct)
+    $dl = $null
+    if ($script:Running -and $script:Sync -and ([int64]$script:Sync.DlTotal) -gt 0) { $dl = $script:Sync }
+    $indeterminate = ($script:Running -and $null -eq $pct -and -not $dl)
+    if ($dl) { $pct = [Math]::Min(100, $dl.DlBytes * 100.0 / $dl.DlTotal) }
     if ($indeterminate) {
         if ($null -eq $script:LogPhase) { $script:LogPhase = 0 }
         $script:LogPhase = ($script:LogPhase + 1) % 20
@@ -3017,7 +3071,13 @@ function Refresh-LogDialog {
     if ($d.DispPct -gt 100) { $d.DispPct = 100 }
     if ($d.Track.ActualWidth -gt 0) { $d.Fill.Width = $d.Track.ActualWidth * [double]$d.DispPct / 100.0 }
     $d.PctText.Text = if ($indeterminate) { '' } else { ([Math]::Round([double]$d.DispPct).ToString() + '%') }
-    $d.StatusRight.Text = $StatusText.Text
+    if ($dl) {
+        $spd = [Math]::Round([double]$dl.DlSpeed, 1)
+        $etaS = if ($spd -ge 0.1 -and $dl.DlTotal -gt $dl.DlBytes) { ' - ETA ' + [Math]::Round(($dl.DlTotal - $dl.DlBytes) / 1MB / $spd) + 's' } else { '' }
+        $d.StatusRight.Text = ((T 'DownloadingFmt') -f $dl.DlName) + ' ' + [Math]::Round($dl.DlBytes / 1MB) + '/' + [Math]::Round($dl.DlTotal / 1MB) + ' MB - ' + $spd + ' MB/s' + $etaS
+    } else {
+        $d.StatusRight.Text = $StatusText.Text
+    }
     $d.TitleText.Text = if ($script:Running) { T 'Working' } else { $StatusText.Text }
     $d.ActionBtn.Content = if ($script:Running) { T 'Cancel' } else { T 'Close' }
 }
@@ -3172,7 +3232,7 @@ $OpenLogBtn.Add_Click({ Show-LogDialog })
 
 try {
     Refresh-AllCards
-    $StatusText.Text = 'Ready'
+    if (-not $script:BaseLocked) { $StatusText.Text = 'Ready' }
     $script:Ready = $true
     $Window.Opacity = 0
     $winEase = New-Object Windows.Media.Animation.QuarticEase; $winEase.EasingMode = 'EaseOut'
