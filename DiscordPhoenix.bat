@@ -415,7 +415,7 @@ $xaml = @'
         <TextBlock x:Name="TitleText" Text="Discord Phoenix" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#262626" />
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-        <Button x:Name="PurgeBtn" Width="36" Height="32" Padding="0" Margin="0,0,8,0" Background="#C42B30" BorderBrush="#C42B30" BorderThickness="1" Cursor="Hand" Foreground="#FFFFFF">
+        <Button x:Name="PurgeBtn" Width="32" Height="32" Padding="0" Margin="0,0,8,0" Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Cursor="Hand" Foreground="#C42B30">
           <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center" />
         </Button>
         <Button x:Name="LangBtn" Height="32" Padding="12,0" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Cursor="Hand">
