@@ -917,6 +917,7 @@ function Start-Engine([string]$action) {
         SetupBytes = [int64]0
         SetupBytesDone = [int64]0
         InstallUnitBytes = [int64]0
+        PhaseFrac = 0.0
         PatcherCs = $PatcherCs
         ScriptRoot = $ScriptRoot
         BaseChecked = $false
@@ -953,11 +954,11 @@ $script:Timer.Add_Tick({
     }
     $overallPct = $null
     if ($s.Action -eq 'Uninstall') {
-        if ($s.Total -gt 0) { $overallPct = [Math]::Min(100, $s.Progress * 100.0 / $s.Total) }
+        if ($s.Total -gt 0) { $overallPct = [Math]::Min(100, ($s.Progress + [double]$s.PhaseFrac) * 100.0 / $s.Total) }
     } elseif ($s.Action -eq 'Install' -or $s.Action -eq 'PrepareBase') {
         $totalU = [int64]$s.DlGrandTotal + [int64]$s.SetupBytes + ([int64]$s.Total * [int64]$s.InstallUnitBytes)
         if ($totalU -gt 0) {
-            $doneU = [int64]$s.DlDoneBytes + [int64]$s.DlBytes + [int64]$s.SetupBytesDone + ([int64]$s.Progress * [int64]$s.InstallUnitBytes)
+            $doneU = [int64]$s.DlDoneBytes + [int64]$s.DlBytes + [int64]$s.SetupBytesDone + (([double]$s.Progress + [double]$s.PhaseFrac) * [int64]$s.InstallUnitBytes)
             $overallPct = [Math]::Min(100, $doneU * 100.0 / $totalU)
         }
     }
@@ -989,6 +990,7 @@ $script:Timer.Add_Tick({
     } else {
         $StatusText.Text = if ($s.Action -eq 'Uninstall') { T 'UninstallDone' } elseif ($s.Action -eq 'PrepareBase' -or $s.Action -eq 'PurgeAll') { T 'Ready' } else { T 'InstallDone' }
         $script:LogFinalPct = 100
+        if ($script:LogWindow) { $script:LogWindow.DispPct = 100 }
         $doneText = if ($s.Action -eq 'PurgeAll') { T 'IslandPurged' } elseif ($s.Action -eq 'PrepareBase') { T 'IslandBaseReady' } else { $StatusText.Text }
         Show-IslandNotify $doneText 'success'
         $StatusDot.Fill = BrushHash '#2E9E4F'
@@ -1935,7 +1937,7 @@ exit /b 0
             }
         }
         if (-not $ok) { throw ('download failed: ' + $Name) }
-        try { $sync.DlDoneBytes = [int64]$sync.DlDoneBytes + [int64](Get-Item -LiteralPath $dest).Length } catch {}
+        try { $sync.DlDoneBytes = [int64]$sync.DlDoneBytes + [int64](Get-Item -LiteralPath $dest).Length; $sync.DlBytes = 0; $sync.DlSpeed = 0.0 } catch {}
         Add-ELog ($Name + ' ready')
         return $dest
     }
@@ -2668,6 +2670,7 @@ exit /b 0
 
     function Install-One($v) {
         $vroot = Get-VRoot $v.Slug
+        try { $sync.PhaseFrac = 0.0 } catch {}
         Ensure-Base
         if ($v.Main) {
             Ensure-Phoenix $v
@@ -2722,6 +2725,7 @@ exit /b 0
         Set-Content -Path (Join-Path $vroot 'launcher-mods.cmd') -Value $ModsCmd -Encoding ASCII
 
         Add-ELog ($sync.Lang.Patching + ' ' + $v.Short)
+        try { $sync.PhaseFrac = 0.8 } catch {}
         $res = [PhoenixPatcher]::PatchCopy((Join-Path $baseApp 'Discord.exe'), (Join-Path $app 'Discord.exe'), $v.Hex, $v.Id, $oldAumid)
         Add-ELog ("  " + $res)
         $appCrash = Join-Path $app 'Discord Phoenix Crash Handler.exe'
@@ -2733,6 +2737,7 @@ exit /b 0
         Write-LocatorsSeed $local (Join-Path $app 'Discord.exe')
 
         Add-ELog ($sync.Lang.Shortcut + ' ' + $v.Short)
+        try { $sync.PhaseFrac = 0.95 } catch {}
         New-VShortcut $v
         Add-ELog ([string]::Format($sync.Lang.FinishedVariant, $v.Short))
     }
@@ -2740,6 +2745,7 @@ exit /b 0
     function Uninstall-One($v) {
         if ($v.Main) { return }
         $vroot = Get-VRoot $v.Slug
+        try { $sync.PhaseFrac = 0.0 } catch {}
         if (-not (Test-Path $vroot)) {
             Add-ELog ([string]::Format($sync.Lang.Already, $v.Short))
             return
@@ -2757,6 +2763,7 @@ exit /b 0
             Where-Object { $_.Path -and $_.Path.StartsWith($vroot, [StringComparison]::OrdinalIgnoreCase) } |
             Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 3
+        try { $sync.PhaseFrac = 0.5 } catch {}
         $removed = $false
         for ($tryI = 0; $tryI -lt 4 -and -not $removed; $tryI++) {
             try { Remove-LongTree $vroot } catch {}
@@ -3398,11 +3405,11 @@ function Refresh-LogDialog {
     if ($script:Running -and $script:Sync) {
         $s2 = $script:Sync
         if ($s2.Action -eq 'Uninstall') {
-            if ($s2.Total -gt 0) { $overall = [Math]::Min(100, $s2.Progress * 100.0 / $s2.Total) }
+            if ($s2.Total -gt 0) { $overall = [Math]::Min(100, ($s2.Progress + [double]$s2.PhaseFrac) * 100.0 / $s2.Total) }
         } elseif ($s2.Action -eq 'Install' -or $s2.Action -eq 'PrepareBase') {
             $totalU = [int64]$s2.DlGrandTotal + [int64]$s2.SetupBytes + ([int64]$s2.Total * [int64]$s2.InstallUnitBytes)
             if ($totalU -gt 0) {
-                $doneU = [int64]$s2.DlDoneBytes + [int64]$s2.DlBytes + [int64]$s2.SetupBytesDone + ([int64]$s2.Progress * [int64]$s2.InstallUnitBytes)
+                $doneU = [int64]$s2.DlDoneBytes + [int64]$s2.DlBytes + [int64]$s2.SetupBytesDone + (([double]$s2.Progress + [double]$s2.PhaseFrac) * [int64]$s2.InstallUnitBytes)
                 $overall = [Math]::Min(100, $doneU * 100.0 / $totalU)
             }
             if ([int64]$s2.DlTotal -gt 0) { $dl = $s2 }
