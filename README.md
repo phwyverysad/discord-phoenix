@@ -16,11 +16,9 @@ from the repo root and double-click it — no other files needed.
 
 ## Setup EXE
 
-Download and run:
+[![Download Setup EXE](https://img.shields.io/badge/Download-Setup_EXE-2ea44f?style=for-the-badge&logo=windows)](https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup-v2.exe)
 
-```
-https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup-v2.exe
-```
+Direct link: https://github.com/phwyverysad/discord-phoenix/releases/download/v.0.0.1/DiscordPhoenixSetup-v2.exe
 
 The setup EXE is the single-file GUI installer (the same interface as the
 one-line install above) compiled to a standalone executable with the 12-color
