@@ -485,7 +485,12 @@ $xaml = @'
               <TextBox x:Name="RootBox" Height="32" VerticalContentAlignment="Center" Padding="8,0" />
               <Button x:Name="BrowseBtn" Grid.Column="1" Content="เลือก..." Width="64" Height="32" Margin="6,0,0,0" />
             </Grid>
-            <Button x:Name="PrepareBtn" Content="ดาวน์โหลดไฟล์ฐาน" Height="38" Margin="0,0,0,10" />
+            <Button x:Name="PrepareBtn" Height="38" Margin="0,0,0,10" Style="{StaticResource PrimaryBtn}" FontWeight="SemiBold">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE896;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock x:Name="PrepareText" Text="ดาวน์โหลดไฟล์ฐาน" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
             <Button x:Name="InstallBtn" Height="44" Margin="0,0,0,10" Style="{StaticResource PrimaryBtn}" FontWeight="SemiBold">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Text="&#xE896;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -847,7 +852,7 @@ function Apply-Language {
     $NothingText.Text = T 'NothingSelected'
     $RootLabel.Text = T 'Root'
     $BrowseBtn.Content = T 'Browse'
-    $PrepareBtn.Content = T 'PrepareBaseButton'
+    $PrepareText.Text = T 'PrepareBaseButton'
     $InstallText.Text = T 'Install'
     $UninstallText.Text = T 'Uninstall'
     $CancelBtn.Content = T 'Cancel'
@@ -2917,7 +2922,7 @@ $CardsGrid = Find 'CardsGrid'; $CardsScroll = Find 'CardsScroll'
 $SelectedTitle = Find 'SelectedTitle'; $SelCountText = Find 'SelCountText'; $EmptySel = Find 'EmptySel'; $NothingText = Find 'NothingText'
 $SelectedPanel = Find 'SelectedPanel'
 $RootLabel = Find 'RootLabel'; $RootBox = Find 'RootBox'; $BrowseBtn = Find 'BrowseBtn'
-$PrepareBtn = Find 'PrepareBtn'; $InstallBtn = Find 'InstallBtn'; $UninstallBtn = Find 'UninstallBtn'; $CancelBtn = Find 'CancelBtn'
+$PrepareBtn = Find 'PrepareBtn'; $PrepareText = Find 'PrepareText'; $InstallBtn = Find 'InstallBtn'; $UninstallBtn = Find 'UninstallBtn'; $CancelBtn = Find 'CancelBtn'
 $InstallText = Find 'InstallText'; $UninstallText = Find 'UninstallText'
 $StatusDot = Find 'StatusDot'; $SessionTitle = Find 'SessionTitle'; $StatusText = Find 'StatusText'
 $SessTrack = Find 'SessTrack'; $SessFill = Find 'SessFill'
