@@ -226,6 +226,7 @@ $Lang = @{
         ConfirmCount='จะลบ {0} ชุดออกจากเครื่องนี้'
         ConfirmWarn='โฟลเดอร์ ทางลัด และไฟล์ตั้งค่าของชุดเหล่านี้จะถูกลบถาวร'
         Remove='ลบออก'
+        RemoveAll='ลบทั้งหมด'; ConfirmAllTitle='ลบทุกอย่าง?'; ConfirmAllSub='ไฟล์ฐาน แอพทั้งหมด ทางลัด และข้อมูลจะถูกลบออกจากเครื่องนี้'; ConfirmAllWarn='ทุกอย่างจะถูกลบถาวร กู้คืนไม่ได้'
     }
     EN = @{
         WindowTitle='Discord Phoenix - 12 Variants'; ConfirmUninstall='Uninstall the selected variants?'
@@ -245,6 +246,7 @@ $Lang = @{
         ConfirmCount='{0} variants will be removed from this PC'
         ConfirmWarn='Their folders, shortcuts and settings are deleted permanently.'
         Remove='Remove'
+        RemoveAll='Remove everything'; ConfirmAllTitle='Remove everything?'; ConfirmAllSub='Base files, all apps, shortcuts and data will be removed from this PC'; ConfirmAllWarn='Everything is deleted permanently and cannot be undone.'
     }
 }
 $script:LangCode = 'EN'
@@ -403,6 +405,7 @@ $xaml = @'
         <TextBlock x:Name="TitleText" Text="Discord Phoenix" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#262626" />
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+        <Button x:Name="PurgeBtn" Height="32" Padding="12,0" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Cursor="Hand" Foreground="#A4262C" FontSize="12" />
         <Button x:Name="LangBtn" Height="32" Padding="12,0" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Cursor="Hand">
           <StackPanel Orientation="Horizontal">
             <TextBlock x:Name="LangGlobe" Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,5,0" />
@@ -506,7 +509,7 @@ $xaml = @'
                   <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="#262626" VerticalAlignment="Center" Margin="0,0,8,0" />
                   <TextBlock x:Name="StatusText" FontSize="12" Foreground="#737373" TextWrapping="Wrap" />
                 </StackPanel>
-                <Grid Margin="0,10,0,0">
+                <Grid Margin="0,10,0,0" Visibility="Collapsed">
                   <Border x:Name="SessTrack" Height="3" CornerRadius="1.5" Background="#EDEDED" />
                   <Border x:Name="SessFill" Height="3" CornerRadius="1.5" Background="#262626" HorizontalAlignment="Left" Width="0" />
                 </Grid>
@@ -597,7 +600,7 @@ function New-Card($v, [int]$idx = 0) {
         $bar = New-Object Windows.Controls.Border
         $bar.Width = 3; $bar.CornerRadius = New-Object Windows.CornerRadius(1.5)
         $bar.Background = BrushHash '#35B45F'
-        $bar.Margin = New-Object Windows.Thickness(0,14,0,14)
+        $bar.Margin = New-Object Windows.Thickness(5,14,0,14)
         $bar.HorizontalAlignment = 'Left'; $bar.VerticalAlignment = 'Stretch'
         $grid.Children.Add($bar) | Out-Null
     }
@@ -669,7 +672,7 @@ function New-Card($v, [int]$idx = 0) {
     $cat.Tag = 'category'
     $foot.Children.Add($cat) | Out-Null
 
-    $script:CardParts[$v.Slug] = @{ Ring = $ring; Check = $check; Circle = $ell; Badge = $badge; Cat = $cat; Card = $card; Content = $content; Variant = $v }
+    $script:CardParts[$v.Slug] = @{ Ring = $ring; Tint = $tint; Check = $check; Circle = $ell; Badge = $badge; Cat = $cat; Card = $card; Content = $content; Variant = $v }
     $card.Add_MouseLeftButtonUp({
         if ($script:Running) { return }
         $v2 = $this.Tag
@@ -770,6 +773,7 @@ function Update-ActionButtons {
     }
     $UninstallBtn.IsEnabled = (-not $script:Running) -and $anyInstalled
     $PrepareBtn.Visibility = if ((Test-BaseReady) -or $script:Running) { 'Collapsed' } else { 'Visible' }
+    $PurgeBtn.IsEnabled = -not $script:Running
     $CancelBtn.Visibility = if ($script:Running) { 'Visible' } else { 'Collapsed' }
     if (-not $script:Running) { $SessFill.Width = 0 }
     $StatusDot.Fill = if ($script:Running) { BrushHash '#2E9E4F' } else { BrushHash '#737373' }
@@ -807,6 +811,7 @@ function Refresh-AllCards {
         $p = $script:CardParts[$slug]
         $lockedCard = $script:BaseLocked
         if ($p.Content) { $p.Content.Opacity = if ($lockedCard) { 0.45 } else { 1 } }
+        if ($p.Tint) { $p.Tint.Visibility = if ($lockedCard) { 'Collapsed' } elseif (Test-Installed $p.Variant $RootBox.Text) { 'Visible' } else { 'Collapsed' } }
         $p.Card.Cursor = if ($lockedCard) { [Windows.Input.Cursors]::Arrow } else { [Windows.Input.Cursors]::Hand }
     }
     Apply-Language
@@ -843,6 +848,7 @@ function Apply-Language {
     $RootLabel.Text = T 'Root'
     $BrowseBtn.Content = T 'Browse'
     $PrepareText.Text = T 'PrepareBaseButton'
+    $PurgeBtn.Content = T 'RemoveAll'
     $InstallText.Text = T 'Install'
     $UninstallText.Text = T 'Uninstall'
     $CancelBtn.Content = T 'Cancel'
@@ -900,11 +906,15 @@ function Start-Engine([string]$action) {
         DlTotal = [int64]0
         DlSpeed = 0.0
         DlName = ''
+        DlDoneBytes = [int64]0
+        DlGrandTotal = [int64]0
         PatcherCs = $PatcherCs
         ScriptRoot = $ScriptRoot
         BaseChecked = $false
         SkipExclusions = $false
     })
+    $script:OverallHighWater = 0.0
+    $script:LogFinalPct = $null
     $script:Sync = $sync
     $script:Rs = [runspacefactory]::CreateRunspace()
     $script:Rs.ApartmentState = [System.Threading.ApartmentState]::MTA
@@ -916,7 +926,7 @@ function Start-Engine([string]$action) {
     $script:Timer.Start()
     # Install and uninstall bring up their progress log on their own, like the
     # shipped installer; closing it leaves the job running (Cancel stays inside).
-    if ($action -eq 'Install' -or $action -eq 'Uninstall' -or $action -eq 'PrepareBase') { Show-LogDialog }
+    if ($action -eq 'Install' -or $action -eq 'Uninstall' -or $action -eq 'PrepareBase' -or $action -eq 'PurgeAll') { Show-LogDialog }
 }
 
 $script:Timer = New-Object System.Windows.Threading.DispatcherTimer
@@ -930,8 +940,20 @@ $script:Timer.Add_Tick({
         $s.Logs.RemoveAt(0)
         Add-Log $entry
     }
-    if ($s.DlTotal -gt 0 -and $SessTrack.ActualWidth -gt 0) {
-        $SessFill.Width = $SessTrack.ActualWidth * [Math]::Min(100, $s.DlBytes * 100.0 / $s.DlTotal) / 100.0
+    $overallPct = $null
+    if ($s.Action -eq 'Uninstall') {
+        if ($s.Total -gt 0) { $overallPct = [Math]::Min(100, $s.Progress * 100.0 / $s.Total) }
+    } elseif ($s.Action -eq 'Install' -or $s.Action -eq 'PrepareBase') {
+        $dlFrac = 1.0
+        if ([int64]$s.DlGrandTotal -gt 0) { $dlFrac = [Math]::Min(1.0, ([int64]$s.DlDoneBytes + [int64]$s.DlBytes) / [double]$s.DlGrandTotal) }
+        $varFrac = 0.0
+        if ($s.Total -gt 0) { $varFrac = [Math]::Min(1.0, $s.Progress / [double]$s.Total) }
+        elseif ($s.Action -eq 'PrepareBase' -and $dlFrac -ge 1.0) { $varFrac = 0.5 }
+        $overallPct = 100.0 * (0.6 * $dlFrac + 0.4 * $varFrac)
+    }
+    if ($null -ne $overallPct) {
+        if ($null -eq $script:OverallHighWater -or $overallPct -gt $script:OverallHighWater) { $script:OverallHighWater = $overallPct }
+        if ($SessTrack.ActualWidth -gt 0) { $SessFill.Width = $SessTrack.ActualWidth * $script:OverallHighWater / 100.0 }
     } elseif ($s.Total -gt 0 -and $SessTrack.ActualWidth -gt 0) {
         $pct = [Math]::Min(100, ($s.Progress / $s.Total) * 100)
         $SessFill.Width = $SessTrack.ActualWidth * $pct / 100.0
@@ -953,7 +975,8 @@ $script:Timer.Add_Tick({
         $StatusText.Text = (T 'ErrorFmt') -f $s.Error
         $StatusDot.Fill = BrushHash '#E81123'
     } else {
-        $StatusText.Text = if ($s.Action -eq 'Uninstall') { T 'UninstallDone' } elseif ($s.Action -eq 'PrepareBase') { T 'Ready' } else { T 'InstallDone' }
+        $StatusText.Text = if ($s.Action -eq 'Uninstall') { T 'UninstallDone' } elseif ($s.Action -eq 'PrepareBase' -or $s.Action -eq 'PurgeAll') { T 'Ready' } else { T 'InstallDone' }
+        $script:LogFinalPct = 100
         $StatusDot.Fill = BrushHash '#2E9E4F'
     }
     $script:Cancelled = $false
@@ -962,6 +985,7 @@ $script:Timer.Add_Tick({
     try { $script:Ps.Dispose() } catch {}
     try { $script:Rs.Close(); $script:Rs.Dispose() } catch {}
     $script:Ps = $null; $script:Rs = $null; $script:Handle = $null
+    if ($s.Action -eq 'PurgeAll') { $script:Selected.Clear() }
     Refresh-AllCards
     Update-ActionButtons
     } catch { Write-GuiError 'engine tick' $_ }
@@ -1766,6 +1790,19 @@ exit /b 0
         try { return ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpper() -eq $Expected.ToUpper()) } catch { return $false }
     }
 
+    # One overall ramp for the whole job: downloads (all files combined)
+    # count 60%, installing the apps the other 40%. The high-water mark
+    # and the glide below keep it monotonic - it never jumps back down.
+    try {
+        if ($sync.Action -eq 'Install' -or $sync.Action -eq 'PrepareBase') {
+            $gt = [int64]0
+            foreach ($r in $PayloadManifest) {
+                if (-not (Test-FileHash $r.CachePath $r.Sha256) -and $r.Size -gt 0) { $gt += [int64]$r.Size }
+            }
+            $sync.DlGrandTotal = $gt
+        }
+    } catch {}
+
     function Get-PayloadFile([string]$Name) {
         $row = $PayloadManifest | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
         if (-not $row) { throw ('unknown payload: ' + $Name) }
@@ -1848,6 +1885,7 @@ exit /b 0
             }
         }
         if (-not $ok) { throw ('download failed: ' + $Name) }
+        try { $sync.DlDoneBytes = [int64]$sync.DlDoneBytes + [int64](Get-Item -LiteralPath $dest).Length } catch {}
         Add-ELog ($Name + ' ready')
         return $dest
     }
@@ -2739,6 +2777,55 @@ exit /b 0
         }
     }
 
+    function Purge-All {
+        $keep = @('Discord.lnk', 'Discord Canary.lnk', 'Discord PTB.lnk')
+        $roots = New-Object System.Collections.Generic.List[string]
+        foreach ($p in @($sync.Root, (Join-Path $env:LOCALAPPDATA 'Phoenix12'), (Join-Path $env:LOCALAPPDATA 'Phoenix12E2E'), (Join-Path $env:USERPROFILE 'Downloads\Phoenix12'), (Join-Path $env:USERPROFILE 'Downloads\71F7~1\Phoenix12'))) {
+            if ($p -and -not $roots.Contains($p)) { $roots.Add($p) }
+        }
+        foreach ($parent in @($env:USERPROFILE, (Join-Path $env:USERPROFILE 'Downloads'), $env:LOCALAPPDATA)) {
+            Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like 'Phoenix12*' } |
+                ForEach-Object { if (-not $roots.Contains($_.FullName)) { $roots.Add($_.FullName) } }
+        }
+        $targets = @()
+        foreach ($r in $roots) { if (Test-Path -LiteralPath $r) { $targets += $r } }
+        foreach ($p in @((Join-Path $env:LOCALAPPDATA 'DiscordPhoenix'), (Join-Path $env:LOCALAPPDATA 'Sunbird'), (Join-Path $env:LOCALAPPDATA 'phwyverysad'), (Join-Path $env:TEMP 'DiscordPhoenixPayload'))) {
+            if (Test-Path -LiteralPath $p) { $targets += $p }
+        }
+        $shortcutDirs = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:USERPROFILE 'Desktop'), (Join-Path $env:USERPROFILE 'OneDrive\Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')) | Select-Object -Unique
+        $lnks = @()
+        foreach ($d in $shortcutDirs) {
+            if (Test-Path -LiteralPath $d) {
+                $lnks += @(Get-ChildItem -LiteralPath $d -Filter 'Discord*.lnk' -ErrorAction SilentlyContinue | Where-Object { $keep -notcontains $_.Name })
+            }
+        }
+        $total = $targets.Count + $lnks.Count + 3
+        $sync.Total = $total
+        $sync.Progress = 0
+        $step = { $sync.Progress = $sync.Progress + 1; Add-ELog ('Progress ' + $sync.Progress + '/' + $total) }
+        Add-ELog 'Removing everything...'
+        Get-Process Discord,'Discord Phoenix Crash Handler',sunbird,PhoenixLaunch -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -like '*\Phoenix12*\*' -or $_.ExecutablePath -like '*\DiscordPhoenix\app\*') } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+        foreach ($t in $targets) {
+            try { Remove-LongTree $t } catch { Add-ELog ('remove failed: ' + $t) }
+            & $step
+        }
+        foreach ($l in $lnks) {
+            Remove-Item -LiteralPath $l.FullName -Force -ErrorAction SilentlyContinue
+            & $step
+        }
+        Remove-Item (Join-Path $env:TEMP 'windows-x64-setup.exe'), (Join-Path $env:TEMP 'DiscordPhoenixSetup.exe') -Force -ErrorAction SilentlyContinue
+        & $step
+        Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DiscordPhoenix' -Recurse -Force -ErrorAction SilentlyContinue
+        & $step
+        & $step
+        Add-ELog 'Everything removed'
+    }
+
     try {
         if (-not $sync.Root) { throw 'no root' }
         if ($sync.Action -eq 'RemoveBase') {
@@ -2754,6 +2841,10 @@ exit /b 0
             Remove-Item -LiteralPath (Join-Path $env:TEMP 'windows-x64-setup.exe') -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath (Join-Path $env:TEMP 'DiscordPhoenixSetup.exe') -Force -ErrorAction SilentlyContinue
             Add-ELog 'Base files removed'
+            return
+        }
+        if ($sync.Action -eq 'PurgeAll') {
+            Purge-All
             return
         }
         if ($sync.Action -eq 'PrepareBase') {
@@ -2912,7 +3003,7 @@ $CardsGrid = Find 'CardsGrid'; $CardsScroll = Find 'CardsScroll'
 $SelectedTitle = Find 'SelectedTitle'; $SelCountText = Find 'SelCountText'; $EmptySel = Find 'EmptySel'; $NothingText = Find 'NothingText'
 $SelectedPanel = Find 'SelectedPanel'
 $RootLabel = Find 'RootLabel'; $RootBox = Find 'RootBox'; $BrowseBtn = Find 'BrowseBtn'
-$PrepareBtn = Find 'PrepareBtn'; $PrepareText = Find 'PrepareText'; $InstallBtn = Find 'InstallBtn'; $UninstallBtn = Find 'UninstallBtn'; $CancelBtn = Find 'CancelBtn'
+$PrepareBtn = Find 'PrepareBtn'; $PrepareText = Find 'PrepareText'; $PurgeBtn = Find 'PurgeBtn'; $InstallBtn = Find 'InstallBtn'; $UninstallBtn = Find 'UninstallBtn'; $CancelBtn = Find 'CancelBtn'
 $InstallText = Find 'InstallText'; $UninstallText = Find 'UninstallText'
 $StatusDot = Find 'StatusDot'; $SessionTitle = Find 'SessionTitle'; $StatusText = Find 'StatusText'
 $SessTrack = Find 'SessTrack'; $SessFill = Find 'SessFill'
@@ -3003,6 +3094,7 @@ $script:WatchTimer.Start()
 $InstallBtn.Add_Click({ Start-Engine 'Install' })
 $UninstallBtn.Add_Click({ Start-Engine 'Uninstall' })
 $PrepareBtn.Add_Click({ Start-Engine 'PrepareBase' })
+$PurgeBtn.Add_Click({ if (Show-ConfirmUninstall @() 'All') { Start-Engine 'PurgeAll' } })
 $CancelBtn.Add_Click({ Stop-Engine; Add-Log (T 'Cancel') })
 $script:LogWindow = $null
 $script:LogShownCount = 0
@@ -3043,7 +3135,7 @@ function Hide-LogBackdrop {
 
 # Custom uninstall confirmation: a compact rounded card with a warning strip
 # and a red action button, floating over the blurred dashboard.
-function Show-ConfirmUninstall($Picked) {
+function Show-ConfirmUninstall($Picked, [string]$Mode = 'Variants') {
     $cw = New-Object Windows.Window
     $cw.WindowStyle = 'None'; $cw.AllowsTransparency = $true
     $cw.Background = [Windows.Media.Brushes]::Transparent
@@ -3051,7 +3143,7 @@ function Show-ConfirmUninstall($Picked) {
     $cw.WindowStartupLocation = 'CenterOwner'; $cw.Owner = $Window
     $cw.FontFamily = $Window.FontFamily
     $cw.Width = 480; $cw.SizeToContent = 'Height'
-    [System.Windows.Automation.AutomationProperties]::SetAutomationId($cw, 'ConfirmUninstallDialog')
+    [System.Windows.Automation.AutomationProperties]::SetAutomationId($cw, $(if ($Mode -eq 'All') { 'ConfirmAllDialog' } else { 'ConfirmUninstallDialog' }))
 
     $card = New-Object Windows.Controls.Border
     $card.Margin = New-Object Windows.Thickness(18)
@@ -3087,11 +3179,11 @@ function Show-ConfirmUninstall($Picked) {
     $titles = New-Object Windows.Controls.StackPanel
     $titles.Margin = New-Object Windows.Thickness(13, 0, 0, 0)
     $title = New-Object Windows.Controls.TextBlock
-    $title.Text = T 'ConfirmTitle'; $title.FontSize = 18; $title.FontWeight = 'SemiBold'
+    $title.Text = if ($Mode -eq 'All') { T 'ConfirmAllTitle' } else { T 'ConfirmTitle' }; $title.FontSize = 18; $title.FontWeight = 'SemiBold'
     $title.Foreground = BrushHash '#1F1F1F'
     [System.Windows.Automation.AutomationProperties]::SetAutomationId($title, 'ConfirmTitle')
     $sub = New-Object Windows.Controls.TextBlock
-    $sub.Text = ((T 'ConfirmCount') -f @($Picked).Count)
+    $sub.Text = if ($Mode -eq 'All') { T 'ConfirmAllSub' } else { ((T 'ConfirmCount') -f @($Picked).Count) }
     $sub.FontSize = 12; $sub.Foreground = BrushHash '#8A8A8A'
     $sub.Margin = New-Object Windows.Thickness(0, 3, 0, 0); $sub.TextWrapping = 'Wrap'
     $titles.Children.Add($title) | Out-Null
@@ -3106,7 +3198,7 @@ function Show-ConfirmUninstall($Picked) {
     $warn.Padding = New-Object Windows.Thickness(11, 9, 11, 9)
     $warn.Margin = New-Object Windows.Thickness(0, 14, 0, 0)
     $wt = New-Object Windows.Controls.TextBlock
-    $wt.Text = T 'ConfirmWarn'; $wt.FontSize = 12; $wt.Foreground = BrushHash '#B4232A'
+    $wt.Text = if ($Mode -eq 'All') { T 'ConfirmAllWarn' } else { T 'ConfirmWarn' }; $wt.FontSize = 12; $wt.Foreground = BrushHash '#B4232A'
     $wt.TextWrapping = 'Wrap'
     $warn.Child = $wt
     $root.Children.Add($warn) | Out-Null
@@ -3177,22 +3269,42 @@ function Refresh-LogDialog {
     # progress: glide toward the target percent instead of jumping per step
     $pct = $script:LogPct
     $dl = $null
-    if ($script:Running -and $script:Sync -and ([int64]$script:Sync.DlTotal) -gt 0) { $dl = $script:Sync }
+    $overall = $null
+    if ($script:Running -and $script:Sync) {
+        $s2 = $script:Sync
+        if ($s2.Action -eq 'Uninstall') {
+            if ($s2.Total -gt 0) { $overall = [Math]::Min(100, $s2.Progress * 100.0 / $s2.Total) }
+        } elseif ($s2.Action -eq 'Install' -or $s2.Action -eq 'PrepareBase') {
+            $dlFrac = 1.0
+            if ([int64]$s2.DlGrandTotal -gt 0) { $dlFrac = [Math]::Min(1.0, ([int64]$s2.DlDoneBytes + [int64]$s2.DlBytes) / [double]$s2.DlGrandTotal) }
+            $varFrac = 0.0
+            if ($s2.Total -gt 0) { $varFrac = [Math]::Min(1.0, $s2.Progress / [double]$s2.Total) }
+            elseif ($s2.Action -eq 'PrepareBase' -and $dlFrac -ge 1.0) { $varFrac = 0.5 }
+            $overall = 100.0 * (0.6 * $dlFrac + 0.4 * $varFrac)
+            if ([int64]$s2.DlTotal -gt 0) { $dl = $s2 }
+        }
+    }
+    if ($null -ne $overall) {
+        if ($null -eq $script:OverallHighWater -or $overall -gt $script:OverallHighWater) { $script:OverallHighWater = $overall }
+        $pct = $script:OverallHighWater
+    }
+    if (-not $script:Running -and $script:LogFinalPct -eq 100) { $pct = 100 }
+    if (-not $script:Running -and $script:LogFinalPct -ne 100 -and $null -ne $d.DispPct) { $pct = $d.DispPct }
     $indeterminate = ($script:Running -and $null -eq $pct -and -not $dl)
-    if ($dl) { $pct = [Math]::Min(100, $dl.DlBytes * 100.0 / $dl.DlTotal) }
     if ($indeterminate) {
-        if ($null -eq $script:LogPhase) { $script:LogPhase = 0 }
-        $script:LogPhase = ($script:LogPhase + 1) % 20
-        $targetPct = 6 + 18 * [Math]::Abs([Math]::Sin($script:LogPhase * 0.35))
+        # creep upward only - the bar must never move backwards
+        $targetPct = if ($null -eq $d.DispPct) { 0 } else { [Math]::Min(24, [double]$d.DispPct + 0.6) }
     } else {
         $targetPct = if ($null -eq $pct) { 0 } else { [double]$pct }
     }
     if ($null -eq $d.DispPct) { $d.DispPct = if ($indeterminate) { 0 } else { [double]$targetPct } }
     $easeK = if ($indeterminate) { 0.35 } elseif ($script:Running) { 0.16 } else { 0.30 }
+    $prevDisp = [double]$d.DispPct
     $delta = [double]$targetPct - [double]$d.DispPct
     $snapEps = if ($script:Running) { 0.15 } else { 0.6 }
     if ([Math]::Abs($delta) -lt $snapEps) { $d.DispPct = [double]$targetPct }
     else { $d.DispPct = [double]$d.DispPct + $delta * $easeK }
+    if ($script:Running -and $d.DispPct -lt $prevDisp) { $d.DispPct = $prevDisp }
     if ($d.DispPct -lt 0) { $d.DispPct = 0 }
     if ($d.DispPct -gt 100) { $d.DispPct = 100 }
     if ($d.Track.ActualWidth -gt 0) { $d.Fill.Width = $d.Track.ActualWidth * [double]$d.DispPct / 100.0 }
