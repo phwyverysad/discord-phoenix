@@ -2760,9 +2760,25 @@ exit /b 0
         Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -and $_.CommandLine -like ('*' + $mark + '*') } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($vroot, [StringComparison]::OrdinalIgnoreCase) } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Get-Process Discord,'Discord Phoenix Crash Handler',crashpad_handler,PhoenixLaunch -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and $_.Path.StartsWith($vroot, [StringComparison]::OrdinalIgnoreCase) } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 3
-        Remove-LongTree $vroot
-        if (Test-Path -LiteralPath $vroot) { throw ("cannot remove " + $vroot) }
+        $removed = $false
+        for ($tryI = 0; $tryI -lt 4 -and -not $removed; $tryI++) {
+            try { Remove-LongTree $vroot } catch {}
+            if (-not (Test-Path -LiteralPath $vroot)) { $removed = $true }
+            else {
+                Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+                    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($vroot, [StringComparison]::OrdinalIgnoreCase) } |
+                    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+                Start-Sleep -Seconds 2
+            }
+        }
+        if (-not $removed) { throw ("cannot remove " + $vroot) }
         $name = Get-ShortcutName $v
         foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))) {
             $lnk = Join-Path $dir $name
@@ -2776,7 +2792,7 @@ exit /b 0
 
     function Uninstall-Batch($list) {
         $rootLeaf = Split-Path $sync.Root -Leaf
-        $marks = @($list | ForEach-Object { '' + $rootLeaf + '' + $_.Slug + '' })
+        $marks = @($list | ForEach-Object { '\' + $rootLeaf + '\' + $_.Slug + '\' })
         try {
             $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
                 $cl = $_.CommandLine
@@ -2789,7 +2805,20 @@ exit /b 0
             }
             foreach ($proc in $procs) { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue }
         } catch {}
-        Start-Sleep -Seconds 1
+        try {
+            $vroots = @($list | ForEach-Object { Get-VRoot $_.Slug })
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+                $ex = $_.ExecutablePath
+                if (-not $ex) { return $false }
+                foreach ($vr in $vroots) { if ($ex.StartsWith($vr, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+                return $false
+            } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Get-Process Discord,'Discord Phoenix Crash Handler',crashpad_handler,PhoenixLaunch -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path } | ForEach-Object {
+                    foreach ($vr in $vroots) { if ($_.Path.StartsWith($vr, [StringComparison]::OrdinalIgnoreCase)) { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } }
+                }
+        } catch {}
+        Start-Sleep -Seconds 2
 
         $jobs = @()
         $pool = $null
@@ -2813,10 +2842,10 @@ exit /b 0
                         if ($rc) { & $rc.Source $empty $path /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null }
                     } catch {}
                     Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue
-                    for ($i = 0; $i -lt 12; $i++) {
+                    for ($i = 0; $i -lt 20; $i++) {
                         if (-not (Test-Path -LiteralPath $path)) { break }
                         Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
-                        Start-Sleep -Milliseconds 200
+                        Start-Sleep -Milliseconds 300
                     }
                 }).AddArgument($vroot)
                 $jobs += [pscustomobject]@{ PowerShell = $ps; Handle = $ps.BeginInvoke(); Variant = $v; Root = $vroot }
