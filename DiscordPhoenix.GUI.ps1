@@ -2863,8 +2863,8 @@ function Hide-LogBackdrop {
     }
 }
 
-# Custom uninstall confirmation: a rounded card with the picked variants, a
-# warning strip and a red action button, floating over the blurred dashboard.
+# Custom uninstall confirmation: a compact rounded card with a warning strip
+# and a red action button, floating over the blurred dashboard.
 function Show-ConfirmUninstall($Picked) {
     $cw = New-Object Windows.Window
     $cw.WindowStyle = 'None'; $cw.AllowsTransparency = $true
@@ -2920,34 +2920,6 @@ function Show-ConfirmUninstall($Picked) {
     $titles.Children.Add($sub) | Out-Null
     $head.Children.Add($titles) | Out-Null
     $root.Children.Add($head) | Out-Null
-
-    # the picked variants
-    $scroll = New-Object Windows.Controls.ScrollViewer
-    $scroll.Margin = New-Object Windows.Thickness(0, 14, 0, 0)
-    $scroll.MaxHeight = 208; $scroll.VerticalScrollBarVisibility = 'Auto'
-    $list = New-Object Windows.Controls.StackPanel
-    $scroll.Content = $list
-    foreach ($v in $Picked) {
-        $row = New-Object Windows.Controls.StackPanel
-        $row.Orientation = 'Horizontal'
-        $row.Height = 34
-        $tint = New-Object Windows.Controls.Border
-        $tint.Width = 26; $tint.Height = 26; $tint.CornerRadius = New-Object Windows.CornerRadius(8)
-        $tint.Background = BrushHex $v.Hex 36
-        $tint.VerticalAlignment = 'Center'; $tint.HorizontalAlignment = 'Left'
-        $img = New-Object Windows.Controls.Image
-        $img.Source = BmpFromB64 $Icons[$v.Slug] 64; Set-Sharp $img | Out-Null
-        $img.Width = 17; $img.Height = 17; $img.Stretch = 'Uniform'
-        $tint.Child = $img
-        $row.Children.Add($tint) | Out-Null
-        $name = New-Object Windows.Controls.TextBlock
-        $name.Text = $v.Name; $name.FontSize = 13; $name.Foreground = BrushHash '#333333'
-        $name.VerticalAlignment = 'Center'; $name.Margin = New-Object Windows.Thickness(10, 0, 0, 0)
-        [System.Windows.Automation.AutomationProperties]::SetAutomationId($name, ('ConfirmName_' + $v.Slug))
-        $row.Children.Add($name) | Out-Null
-        $list.Children.Add($row) | Out-Null
-    }
-    $root.Children.Add($scroll) | Out-Null
 
     # warning strip
     $warn = New-Object Windows.Controls.Border

@@ -892,30 +892,30 @@ function Invoke-GuiSmoke($Window, $Proc) {
     Check $stage 'gui: window takes the foreground for real clicks' (Set-GuiForeground $Window)
 
     # language round trip (default is EN)
-    $langBefore = Get-ElementText (Find-ById $Window 'LangText' 5)
-    $rootBefore = Get-ElementText (Find-ById $Window 'RootLabel' 5)
+    $langTextEl = Find-ById $Window 'LangText' 5
+    $rootLabelEl = Find-ById $Window 'RootLabel' 5
+    $langBefore = Get-ElementText $langTextEl
+    $rootBefore = Get-ElementText $rootLabelEl
     Check $stage 'gui: interface starts in English' (($langBefore -eq 'TH') -and ($rootBefore -eq 'Install folder')) ('lang=' + $langBefore + ' root=' + $rootBefore)
     Invoke-Element (Find-ById $Window 'LangBtn' 5)
-    Start-Sleep -Milliseconds 800
-    $langAfter = Get-ElementText (Find-ById $Window 'LangText' 5)
-    $rootAfter = Get-ElementText (Find-ById $Window 'RootLabel' 5)
-    Check $stage 'gui: language button switches EN -> TH' (($langAfter -eq 'EN') -and ($rootAfter -ne 'Install folder')) ('lang=' + $langAfter + ' root=' + $rootAfter)
+    $toTh = Wait-Until { ((Get-ElementText $langTextEl) -eq 'EN') -and ((Get-ElementText $rootLabelEl) -ne 'Install folder') } 15 'switch to TH' 250
+    Check $stage 'gui: language button switches EN -> TH' ([bool]$toTh) ('lang=' + (Get-ElementText $langTextEl) + ' root=' + (Get-ElementText $rootLabelEl))
     Invoke-Element (Find-ById $Window 'LangBtn' 5)
-    Start-Sleep -Milliseconds 800
-    Check $stage 'gui: language button switches back TH -> EN' ((Get-ElementText (Find-ById $Window 'RootLabel' 5)) -eq 'Install folder')
+    $backEn = Wait-Until { (Get-ElementText $rootLabelEl) -eq 'Install folder' } 15 'switch back to EN' 250
+    Check $stage 'gui: language button switches back TH -> EN' ([bool]$backEn) ('root=' + (Get-ElementText $rootLabelEl))
 
     # search filter rebuilds the grid
     $search = Find-ById $Window 'SearchBox' 5
     $vp = $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $countEl = Find-ById $Window 'CountText' 5
     $vp.SetValue('chronos')
-    Start-Sleep -Milliseconds 1000
-    $filtered = Get-ElementText (Find-ById $Window 'CountText' 5)
+    $narrowed = Wait-Until { (Get-ElementText $countEl) -eq '1 items' } 15 'search narrows' 250
     $onlyCard = Find-ById $Window 'card_chronos' 5
     $otherCard = Find-ById $Window 'card_titan' 2
-    Check $stage 'gui: search narrows the grid to one card' (($filtered -eq '1 items') -and $onlyCard -and (-not $otherCard)) ('count=' + $filtered)
+    Check $stage 'gui: search narrows the grid to one card' ($narrowed -and $onlyCard -and (-not $otherCard)) ('count=' + (Get-ElementText $countEl))
     $vp.SetValue('')
-    Start-Sleep -Milliseconds 1000
-    Check $stage 'gui: clearing the search restores all 12 cards' ((Get-ElementText (Find-ById $Window 'CountText' 5)) -eq '12 items')
+    $restored = Wait-Until { (Get-ElementText $countEl) -eq '12 items' } 15 'search clears' 250
+    Check $stage 'gui: clearing the search restores all 12 cards' ([bool]$restored) ('count=' + (Get-ElementText $countEl))
 
     # install folder picker: typed path is read back, native dialog can cancel
     $rootBox = Find-ById $Window 'RootBox' 5
@@ -1144,8 +1144,8 @@ function Invoke-GuiUninstall($Window) {
     Check $stage 'gui: uninstall asks for confirmation' ($null -ne $confirm)
     if ($confirm) {
         Check $stage 'gui: confirmation is the custom sheet, not a Win32 box' ($confirm.Current.ClassName -notlike '#32770') ('class=' + $confirm.Current.ClassName)
-        $nameRow = Find-ById $confirm ('ConfirmName_' + $slug) 5
-        Check $stage 'gui: confirmation lists the variant that will be removed' ($null -ne $nameRow) (Get-ElementText $nameRow)
+        $nameRow = Find-ById $confirm ('ConfirmName_' + $slug) 2
+        Check $stage 'gui: confirmation stays compact without an app list' ($null -eq $nameRow)
         Check $stage 'gui: confirmation offers cancel and remove' (($null -ne (Find-ById $confirm 'ConfirmCancelBtn' 3)) -and ($null -ne (Find-ById $confirm 'ConfirmGoBtn' 3)))
         $go = Find-ById $confirm 'ConfirmGoBtn' 5
         if ($go) { Invoke-Element $go }
