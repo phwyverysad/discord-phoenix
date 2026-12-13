@@ -924,6 +924,9 @@ function Start-Engine([string]$action) {
         DlName = ''
         DlDoneBytes = [int64]0
         DlGrandTotal = [int64]0
+        SetupBytes = [int64]0
+        SetupBytesDone = [int64]0
+        InstallUnitBytes = [int64]0
         PatcherCs = $PatcherCs
         ScriptRoot = $ScriptRoot
         BaseChecked = $false
@@ -962,12 +965,11 @@ $script:Timer.Add_Tick({
     if ($s.Action -eq 'Uninstall') {
         if ($s.Total -gt 0) { $overallPct = [Math]::Min(100, $s.Progress * 100.0 / $s.Total) }
     } elseif ($s.Action -eq 'Install' -or $s.Action -eq 'PrepareBase') {
-        $dlFrac = 1.0
-        if ([int64]$s.DlGrandTotal -gt 0) { $dlFrac = [Math]::Min(1.0, ([int64]$s.DlDoneBytes + [int64]$s.DlBytes) / [double]$s.DlGrandTotal) }
-        $varFrac = 0.0
-        if ($s.Total -gt 0) { $varFrac = [Math]::Min(1.0, $s.Progress / [double]$s.Total) }
-        elseif ($s.Action -eq 'PrepareBase' -and $dlFrac -ge 1.0) { $varFrac = 0.5 }
-        $overallPct = 100.0 * (0.6 * $dlFrac + 0.4 * $varFrac)
+        $totalU = [int64]$s.DlGrandTotal + [int64]$s.SetupBytes + ([int64]$s.Total * [int64]$s.InstallUnitBytes)
+        if ($totalU -gt 0) {
+            $doneU = [int64]$s.DlDoneBytes + [int64]$s.DlBytes + [int64]$s.SetupBytesDone + ([int64]$s.Progress * [int64]$s.InstallUnitBytes)
+            $overallPct = [Math]::Min(100, $doneU * 100.0 / $totalU)
+        }
     }
     if ($null -ne $overallPct) {
         if ($null -eq $script:OverallHighWater -or $overallPct -gt $script:OverallHighWater) { $script:OverallHighWater = $overallPct }
@@ -1852,6 +1854,12 @@ exit /b 0
                 if (-not (Test-FileHash $r.CachePath $r.Sha256) -and $r.Size -gt 0) { $gt += [int64]$r.Size }
             }
             $sync.DlGrandTotal = $gt
+            $sync.SetupBytes = [int64]0
+            $sync.SetupBytesDone = [int64]0
+            if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app\Discord.exe'))) {
+                $row2 = $PayloadManifest | Where-Object { $_.Name -eq 'windows-x64-setup.exe' } | Select-Object -First 1
+                if ($row2) { $sync.SetupBytes = [int64]$row2.Size }
+            }
         }
     } catch {}
 
@@ -2602,6 +2610,7 @@ exit /b 0
             try { [WindowHider]::WatchKill(@($baseApp)) } catch {}
             $proc = Start-Process -FilePath $setup -ArgumentList ('--payload "' + $payload + '" --silent') -PassThru -WindowStyle Hidden
             $last = [DateTime]::Now
+            $setupPoll = 0
             while (-not $proc.HasExited) {
                 try {
                     if ((Test-Path $baseExe) -and -not (Test-Path $holdExe)) {
@@ -2614,6 +2623,16 @@ exit /b 0
                     Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($baseApp, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
                 } catch {}
                 & $closeNewBrowsers
+                $setupPoll++
+                if ($setupPoll -ge 20) {
+                    $setupPoll = 0
+                    try {
+                        $sz = (Get-ChildItem -LiteralPath $baseApp -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+                        if ($sz -and $sz -gt $sync.SetupBytesDone) {
+                            $sync.SetupBytesDone = if ($sync.SetupBytes -gt 0 -and $sz -gt $sync.SetupBytes) { $sync.SetupBytes } else { [int64]$sz }
+                        }
+                    } catch {}
+                }
                 Start-Sleep -Milliseconds 50
                 if (([DateTime]::Now - $last).TotalSeconds -ge 15) {
                     Add-ELog $sync.Lang.WaitingBase
@@ -2623,6 +2642,7 @@ exit /b 0
             if (Test-Path $holdExe) {
                 Move-Item -LiteralPath $holdExe -Destination $baseExe -Force -ErrorAction SilentlyContinue
             }
+            try { $sync.SetupBytesDone = $sync.SetupBytes } catch {}
             $grace = [DateTime]::Now.AddMinutes(5)
             while ([DateTime]::Now -lt $grace) {
                 & $closeNewBrowsers
@@ -2912,6 +2932,10 @@ exit /b 0
         }
         $targets = @($sync.Variants | Where-Object { $sync.Slugs -contains $_.Slug })
         $sync.Total = $targets.Count
+        try {
+            $meas = (Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'DiscordPhoenix\app') -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            $sync.InstallUnitBytes = if ($meas -gt 0) { [int64]$meas } else { [int64]520MB }
+        } catch { $sync.InstallUnitBytes = [int64]520MB }
         $sync.BatchStart = Get-Date
         if ($sync.Total -eq 0) { throw $sync.Lang.SelectOne }
         if ($sync.Action -eq 'Uninstall' -and $sync.Total -gt 1) {
@@ -3120,9 +3144,13 @@ $Window.Add_PreviewKeyDown({
     }
 })
 $BrowseBtn.Add_Click({
-    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dlg.Description = T 'Root'
-    if ($dlg.ShowDialog() -eq 'OK') { $RootBox.Text = $dlg.SelectedPath; Refresh-AllCards }
+    if ($script:BrowserBusy) { return }
+    $script:BrowserBusy = $true
+    try {
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dlg.Description = T 'Root'
+        if ($dlg.ShowDialog() -eq 'OK') { $RootBox.Text = $dlg.SelectedPath; Refresh-AllCards }
+    } finally { $script:BrowserBusy = $false }
 })
 $RootBox.Add_TextChanged({ if ($script:CardParts.Count -gt 0) { Refresh-AllCards } })
 
@@ -3130,10 +3158,7 @@ $RootBox.Add_TextChanged({ if ($script:CardParts.Count -gt 0) { Refresh-AllCards
 $Window.Add_Activated({
     try {
         if (-not $script:Ready -or $script:Running) { return }
-        if ($script:IslandWindow -and $script:IslandWindow.IsVisible) {
-            $script:IslandWindow.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $script:IslandWindow.ActualWidth) / 2)
-            $script:IslandWindow.Top = $Window.Top + 10
-        }
+        # (island pill lives inside the window and follows it automatically)
         if ((Get-InstalledSignature) -ne $script:LastSig) { Refresh-AllCards }
     } catch { Write-GuiError 'activated' $_ }
 })
@@ -3285,8 +3310,9 @@ function Show-ConfirmUninstall($Picked, [string]$Mode = 'Variants') {
         if ($btnStyle) { $cancel.Style = $btnStyle; $go.Style = $btnStyle }
     } catch {}
 
-    $go.Add_Click({ $cw.DialogResult = $true })
-    $cancel.Add_Click({ $cw.DialogResult = $false })
+    $script:ConfirmBusy = $false
+    $go.Add_Click({ if ($script:ConfirmBusy) { return }; $script:ConfirmBusy = $true; $cw.DialogResult = $true })
+    $cancel.Add_Click({ if ($script:ConfirmBusy) { return }; $script:ConfirmBusy = $true; $cw.DialogResult = $false })
     $cw.Add_Loaded({ $cancel.Focus() | Out-Null })
     $card.RenderTransformOrigin = New-Object Windows.Point(0.5, 0.5)
     $card.RenderTransform = New-Object Windows.Media.ScaleTransform(0.96, 0.96)
@@ -3334,12 +3360,11 @@ function Refresh-LogDialog {
         if ($s2.Action -eq 'Uninstall') {
             if ($s2.Total -gt 0) { $overall = [Math]::Min(100, $s2.Progress * 100.0 / $s2.Total) }
         } elseif ($s2.Action -eq 'Install' -or $s2.Action -eq 'PrepareBase') {
-            $dlFrac = 1.0
-            if ([int64]$s2.DlGrandTotal -gt 0) { $dlFrac = [Math]::Min(1.0, ([int64]$s2.DlDoneBytes + [int64]$s2.DlBytes) / [double]$s2.DlGrandTotal) }
-            $varFrac = 0.0
-            if ($s2.Total -gt 0) { $varFrac = [Math]::Min(1.0, $s2.Progress / [double]$s2.Total) }
-            elseif ($s2.Action -eq 'PrepareBase' -and $dlFrac -ge 1.0) { $varFrac = 0.5 }
-            $overall = 100.0 * (0.6 * $dlFrac + 0.4 * $varFrac)
+            $totalU = [int64]$s2.DlGrandTotal + [int64]$s2.SetupBytes + ([int64]$s2.Total * [int64]$s2.InstallUnitBytes)
+            if ($totalU -gt 0) {
+                $doneU = [int64]$s2.DlDoneBytes + [int64]$s2.DlBytes + [int64]$s2.SetupBytesDone + ([int64]$s2.Progress * [int64]$s2.InstallUnitBytes)
+                $overall = [Math]::Min(100, $doneU * 100.0 / $totalU)
+            }
             if ([int64]$s2.DlTotal -gt 0) { $dl = $s2 }
         }
     }
@@ -3380,15 +3405,16 @@ function Refresh-LogDialog {
 }
 
 # Dynamic-Island style toast: a dark pill sliding down from the top-center
-# of the primary screen, click-through, auto-dismisses. One at a time -
+# inside the main window, click-through, auto-dismisses. One at a time -
 # a new message replaces the current one and restarts its timer.
 function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
     try {
         if (-not $Text) { return }
         if ($Text.Length -gt 64) { $Text = $Text.Substring(0, 63) + '…' }
-        if (-not ('IslandWin' -as [type])) {
-            try { Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int n); [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int n, int v);' -Name IslandWin -Namespace PhxIsland -ErrorAction Stop } catch {}
-        }
+        $nowIsl = Get-Date
+        if ($Text -eq $script:IslandLastText -and $Kind -eq $script:IslandLastKind -and $script:IslandLastAt -and (($nowIsl - $script:IslandLastAt).TotalSeconds -lt 1.2)) { return }
+        $script:IslandLastText = $Text; $script:IslandLastKind = $Kind; $script:IslandLastAt = $nowIsl
+        # (pill lives inside the main window, so it follows it automatically)
         $geoKey = 'working'
         if ($Kind -eq 'success') { $geoKey = 'success' }
         elseif ($Kind -eq 'error') { $geoKey = 'error' }
@@ -3404,11 +3430,14 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             $pill.CornerRadius = New-Object Windows.CornerRadius(19)
             $pill.Background = BrushHash '#262626'
             $pill.Padding = New-Object Windows.Thickness(14, 0, 16, 0)
+            $pill.Height = 38
+            $pill.HorizontalAlignment = 'Center'; $pill.VerticalAlignment = 'Top'
+            $pill.Margin = New-Object Windows.Thickness(0, 8, 0, 0)
+            $pill.IsHitTestVisible = $false; $pill.Visibility = 'Collapsed'
             $pillShadow = New-Object Windows.Media.Effects.DropShadowEffect
             $pillShadow.BlurRadius = 18; $pillShadow.ShadowDepth = 4; $pillShadow.Opacity = 0.25
             $pillShadow.Color = [Windows.Media.Colors]::Black
             $pill.Effect = $pillShadow
-            $iw.Content = $pill
             $row = New-Object Windows.Controls.StackPanel
             $row.Orientation = 'Horizontal'; $row.VerticalAlignment = 'Center'
             $pill.Child = $row
@@ -3424,36 +3453,21 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             $tb.FontSize = 12; $tb.FontWeight = 'SemiBold'; $tb.Foreground = BrushHash '#FFFFFF'
             $tb.VerticalAlignment = 'Center'; $tb.TextTrimming = 'CharacterEllipsis'; $tb.MaxWidth = 360
             $row.Children.Add($tb) | Out-Null
-            $script:IslandWindow = $iw; $script:IslandPill = $pill; $script:IslandIcon = $icon; $script:IslandText = $tb
+            $script:IslandPill = $pill; $script:IslandIcon = $icon; $script:IslandText = $tb
             $script:IslandGeo = @{
                 working = [Windows.Media.Geometry]::Parse('M8,1.5 L8,9.5 M4.2,6.2 L8,10 L11.8,6.2 M2.5,13.5 L13.5,13.5')
                 success = [Windows.Media.Geometry]::Parse('M3,8.5 L6.5,12 L13,3.5')
                 warn    = [Windows.Media.Geometry]::Parse('M8,2.5 L14,13 L2,13 Z M8,7 L8,10 M8,11.8 L8,12')
                 error   = [Windows.Media.Geometry]::Parse('M4,4 L12,12 M12,4 L4,12')
             }
-            $iw.Add_Loaded({
-                try {
-                    $hw = ([System.Windows.Interop.WindowInteropHelper]$script:IslandWindow).Handle
-                    $ex = [PhxIsland.IslandWin]::GetWindowLong($hw, -20)
-                    [void][PhxIsland.IslandWin]::SetWindowLong($hw, -20, ($ex -bor 0x20 -bor 0x8000000))
-                } catch {}
-                $script:IslandWindow.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $script:IslandWindow.ActualWidth) / 2)
-                $script:IslandWindow.Top = $Window.Top + 10
-            })
+            $pill.SetValue([Windows.Controls.Grid]::RowSpanProperty, 3)
+            [Windows.Controls.Panel]::SetZIndex($pill, 999)
+            $Window.Content.Children.Add($pill) | Out-Null
         }
-        $iw2 = $script:IslandWindow
         $script:IslandIcon.Data = $script:IslandGeo[$geoKey]
         $script:IslandText.Text = $Text
-        if (-not $iw2.IsVisible) { $iw2.Show() }
-        if ($Window.IsVisible) {
-            $iw2.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $iw2.ActualWidth) / 2)
-            $iw2.Top = $Window.Top + 10
-        } else {
-            $wa2 = [System.Windows.SystemParameters]::WorkArea
-            $iw2.Left = $wa2.Left + [Math]::Max(0, ($wa2.Width - $iw2.ActualWidth) / 2)
-            $iw2.Top = $wa2.Top + 10
-        }
         $pill2 = $script:IslandPill
+        $pill2.Visibility = 'Visible'
         $pill2.RenderTransform = New-Object Windows.Media.TranslateTransform(0, -18)
         $pill2.Opacity = 0
         $islEase = New-Object Windows.Media.Animation.QuarticEase; $islEase.EasingMode = 'EaseOut'
@@ -3463,17 +3477,27 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             $script:IslandTimer = New-Object Windows.Threading.DispatcherTimer
             $script:IslandTimer.Interval = [TimeSpan]::FromMilliseconds(2600)
             $script:IslandTimer.Add_Tick({
-                $script:IslandTimer.Stop()
-                $w3 = $script:IslandPill
-                if ($w3) {
-                    $hideEase = New-Object Windows.Media.Animation.QuarticEase; $hideEase.EasingMode = 'EaseIn'
-                    Play-Anim $w3 'Opacity' $null 0 260 0 $hideEase
-                    Play-Anim $w3 'RenderTransform.(TranslateTransform.Y)' $null -10 260 0 $hideEase
-                    $hideTimer = New-Object Windows.Threading.DispatcherTimer
-                    $hideTimer.Interval = [TimeSpan]::FromMilliseconds(240)
-                    $hideTimer.Add_Tick({ $hideTimer.Stop(); if ($script:IslandWindow) { $script:IslandWindow.Hide() } })
-                    $hideTimer.Start()
-                }
+                try {
+                    $script:IslandTimer.Stop()
+                    $w3 = $script:IslandPill
+                    if ($w3) {
+                        $hideEase = New-Object Windows.Media.Animation.QuarticEase; $hideEase.EasingMode = 'EaseIn'
+                        Play-Anim $w3 'Opacity' $null 0 260 0 $hideEase
+                        Play-Anim $w3 'RenderTransform.(TranslateTransform.Y)' $null -10 260 0 $hideEase
+                        if (-not $script:IslandHideTimer) {
+                            $script:IslandHideTimer = New-Object Windows.Threading.DispatcherTimer
+                            $script:IslandHideTimer.Interval = [TimeSpan]::FromMilliseconds(240)
+                            $script:IslandHideTimer.Add_Tick({
+                                try {
+                                    $script:IslandHideTimer.Stop()
+                                    if ($script:IslandPill) { $script:IslandPill.Visibility = 'Collapsed' }
+                                } catch {}
+                            })
+                        }
+                        $script:IslandHideTimer.Stop()
+                        $script:IslandHideTimer.Start()
+                    }
+                } catch { Write-GuiError 'island tick' $_ }
             })
         }
         $script:IslandTimer.Stop()
@@ -3563,10 +3587,6 @@ function Show-LogDialog {
     # footer
     $foot = New-Object Windows.Controls.Grid
     $foot.Margin = New-Object Windows.Thickness(0,14,0,0)
-    $hint = New-Object Windows.Controls.TextBlock
-    $hint.FontSize = 12; $hint.Foreground = BrushHash '#737373'; $hint.VerticalAlignment = 'Center'
-    $hint.Text = T 'StreamHint'
-    $foot.Children.Add($hint) | Out-Null
     $btns = New-Object Windows.Controls.StackPanel
     $btns.Orientation = 'Horizontal'; $btns.HorizontalAlignment = 'Right'
     $copyBtn = New-Object Windows.Controls.Button
