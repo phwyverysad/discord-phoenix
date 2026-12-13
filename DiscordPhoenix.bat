@@ -3389,10 +3389,10 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
         if (-not ('IslandWin' -as [type])) {
             try { Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int n); [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int n, int v);' -Name IslandWin -Namespace PhxIsland -ErrorAction Stop } catch {}
         }
-        $glyph = [string][char]0xE896; $glyphBrush = '#FFFFFF'
-        if ($Kind -eq 'success') { $glyph = [string][char]0xE73E; $glyphBrush = '#4ADE80' }
-        elseif ($Kind -eq 'error') { $glyph = [string][char]0xE711; $glyphBrush = '#FF7A7A' }
-        elseif ($Kind -eq 'warn') { $glyph = [string][char]0xE7BA; $glyphBrush = '#FBBF24' }
+        $geoKey = 'working'
+        if ($Kind -eq 'success') { $geoKey = 'success' }
+        elseif ($Kind -eq 'error') { $geoKey = 'error' }
+        elseif ($Kind -eq 'warn') { $geoKey = 'warn' }
         if (-not $script:IslandWindow) {
             $iw = New-Object Windows.Window
             $iw.WindowStyle = 'None'; $iw.AllowsTransparency = $true
@@ -3412,15 +3412,25 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             $row = New-Object Windows.Controls.StackPanel
             $row.Orientation = 'Horizontal'; $row.VerticalAlignment = 'Center'
             $pill.Child = $row
-            $icon = New-Object Windows.Controls.TextBlock
-            $icon.FontFamily = New-Object Windows.Media.FontFamily('Segoe MDL2 Assets')
-            $icon.FontSize = 12; $icon.VerticalAlignment = 'Center'; $icon.Margin = New-Object Windows.Thickness(0, 0, 7, 0)
-            $row.Children.Add($icon) | Out-Null
+            $iconBox = New-Object Windows.Controls.Viewbox
+            $iconBox.Width = 16; $iconBox.Height = 16; $iconBox.VerticalAlignment = 'Center'; $iconBox.Margin = New-Object Windows.Thickness(0, 0, 7, 0)
+            $icon = New-Object Windows.Shapes.Path
+            $icon.Stroke = BrushHash '#FFFFFF'; $icon.StrokeThickness = 1.8
+            $icon.StrokeStartLineCap = 'Round'; $icon.StrokeEndLineCap = 'Round'; $icon.StrokeLineJoin = 'Round'
+            $icon.Fill = [Windows.Media.Brushes]::Transparent
+            $iconBox.Child = $icon
+            $row.Children.Add($iconBox) | Out-Null
             $tb = New-Object Windows.Controls.TextBlock
             $tb.FontSize = 12; $tb.FontWeight = 'SemiBold'; $tb.Foreground = BrushHash '#FFFFFF'
             $tb.VerticalAlignment = 'Center'; $tb.TextTrimming = 'CharacterEllipsis'; $tb.MaxWidth = 360
             $row.Children.Add($tb) | Out-Null
             $script:IslandWindow = $iw; $script:IslandPill = $pill; $script:IslandIcon = $icon; $script:IslandText = $tb
+            $script:IslandGeo = @{
+                working = [Windows.Media.Geometry]::Parse('M8,1.5 L8,9.5 M4.2,6.2 L8,10 L11.8,6.2 M2.5,13.5 L13.5,13.5')
+                success = [Windows.Media.Geometry]::Parse('M3,8.5 L6.5,12 L13,3.5')
+                warn    = [Windows.Media.Geometry]::Parse('M8,2.5 L14,13 L2,13 Z M8,7 L8,10 M8,11.8 L8,12')
+                error   = [Windows.Media.Geometry]::Parse('M4,4 L12,12 M12,4 L4,12')
+            }
             $iw.Add_Loaded({
                 try {
                     $hw = ([System.Windows.Interop.WindowInteropHelper]$script:IslandWindow).Handle
@@ -3432,8 +3442,7 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             })
         }
         $iw2 = $script:IslandWindow
-        $script:IslandIcon.Text = $glyph
-        $script:IslandIcon.Foreground = BrushHash $glyphBrush
+        $script:IslandIcon.Data = $script:IslandGeo[$geoKey]
         $script:IslandText.Text = $Text
         if (-not $iw2.IsVisible) { $iw2.Show() }
         if ($Window.IsVisible) {
