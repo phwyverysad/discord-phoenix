@@ -2996,23 +2996,26 @@ function Refresh-LogDialog {
     }
     if ($script:Logs.Count -eq 0) { $d.LogBox.Text = T 'NoLogYet' }
     $d.LogBox.ScrollToEnd()
-    # progress
+    # progress: glide toward the target percent instead of jumping per step
     $pct = $script:LogPct
-    if ($script:Running -and $null -eq $pct) {
+    $indeterminate = ($script:Running -and $null -eq $pct)
+    if ($indeterminate) {
         if ($null -eq $script:LogPhase) { $script:LogPhase = 0 }
         $script:LogPhase = ($script:LogPhase + 1) % 20
-        $frac = 0.3 + 0.7 * [Math]::Abs([Math]::Sin($script:LogPhase * 0.35))
-        $d.Fill.Width = $d.Track.ActualWidth * $frac
-        $d.PctText.Text = ''
+        $targetPct = 6 + 18 * [Math]::Abs([Math]::Sin($script:LogPhase * 0.35))
     } else {
-        $v = if ($null -eq $pct) { 0 } else { [Math]::Round($pct) }
-        $d.PctText.Text = "$v%"
-        $targetW = $d.Track.ActualWidth * $v / 100.0
-        $curW = $d.Fill.GetValue([Windows.FrameworkElement]::WidthProperty)
-        if ([double]::IsNaN($curW)) { $curW = 0 }
-        $fillEase = New-Object Windows.Media.Animation.CubicEase; $fillEase.EasingMode = 'EaseOut'
-        Play-Anim $d.Fill 'Width' $curW $targetW 280 0 $fillEase
+        $targetPct = if ($null -eq $pct) { 0 } else { [double]$pct }
     }
+    if ($null -eq $d.DispPct) { $d.DispPct = if ($indeterminate) { 0 } else { [double]$targetPct } }
+    $easeK = if ($indeterminate) { 0.35 } elseif ($script:Running) { 0.16 } else { 0.30 }
+    $delta = [double]$targetPct - [double]$d.DispPct
+    $snapEps = if ($script:Running) { 0.15 } else { 0.6 }
+    if ([Math]::Abs($delta) -lt $snapEps) { $d.DispPct = [double]$targetPct }
+    else { $d.DispPct = [double]$d.DispPct + $delta * $easeK }
+    if ($d.DispPct -lt 0) { $d.DispPct = 0 }
+    if ($d.DispPct -gt 100) { $d.DispPct = 100 }
+    if ($d.Track.ActualWidth -gt 0) { $d.Fill.Width = $d.Track.ActualWidth * [double]$d.DispPct / 100.0 }
+    $d.PctText.Text = if ($indeterminate) { '' } else { ([Math]::Round([double]$d.DispPct).ToString() + '%') }
     $d.StatusRight.Text = $StatusText.Text
     $d.TitleText.Text = if ($script:Running) { T 'Working' } else { $StatusText.Text }
     $d.ActionBtn.Content = if ($script:Running) { T 'Cancel' } else { T 'Close' }
