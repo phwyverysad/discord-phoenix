@@ -301,7 +301,7 @@ function Select-InstalledRoot([bool]$Explicit) {
 
 # Signature of what is on disk right now; used to notice changes made outside the app.
 function Get-InstalledSignature {
-    return (@(Get-InstalledSlugs $RootBox.Text) -join ',')
+    return ($RootBox.Text + '|' + (Test-BaseReady).ToString() + '|' + (@(Get-InstalledSlugs $RootBox.Text) -join ','))
 }
 
 # --- XAML skeleton ---
@@ -668,7 +668,7 @@ function New-Card($v, [int]$idx = 0) {
     $card.Add_MouseLeftButtonUp({
         if ($script:Running) { return }
         $v2 = $this.Tag
-        if (-not (Test-BaseReady) -and -not (Test-Installed $v2 $RootBox.Text)) { $StatusText.Text = T 'DownloadBaseFirst'; return }
+        if (-not (Test-BaseReady)) { $StatusText.Text = T 'DownloadBaseFirst'; return }
         $p = $script:CardParts[$v2.Slug]
         if ($script:Selected.ContainsKey($v2.Slug)) {
             $script:Selected.Remove($v2.Slug)
@@ -696,6 +696,7 @@ function New-Card($v, [int]$idx = 0) {
     Play-Anim $card 'RenderTransform.(TranslateTransform.Y)' 12 0 320 $delay $easeOut
     $hoverEase = New-Object Windows.Media.Animation.CubicEase; $hoverEase.EasingMode = 'EaseOut'
     $card.Add_MouseEnter({
+        if (-not (Test-BaseReady)) { return }
         Play-Anim $this 'RenderTransform.(TranslateTransform.Y)' $null -3 140 0 $hoverEase
         Play-Anim $this 'Effect.Opacity' $null 0.16 160
     })
@@ -782,24 +783,24 @@ function Refresh-AllCards {
         $p = $script:CardParts[$slug]
         if ($p) { $p.Ring.Visibility = 'Visible'; $p.Ring.RenderTransform = New-Object Windows.Media.ScaleTransform(1, 1); $p.Check.Visibility = 'Visible'; $p.Check.RenderTransform = New-Object Windows.Media.ScaleTransform(1, 1); $p.Circle.Fill = BrushHash '#262626'; $p.Circle.Stroke = BrushHash '#262626' }
     }
-    # Until the base files are ready, not-yet-installed cards stay locked:
-    # dimmed, unclickable for install, and dropped from the selection.
-    # Already-installed cards remain selectable so they can be uninstalled.
+    # Until the base files are ready every card stays locked: dimmed,
+    # unclickable, and any selection is dropped. Download the base first.
     $script:BaseLocked = -not (Test-BaseReady)
     if ($script:BaseLocked) {
-        if (-not $script:Running) { $StatusText.Text = T 'DownloadBaseFirst' }
-        foreach ($slug in @($script:Selected.Keys)) {
+        if (-not $script:Running) { $StatusText.Text = T 'DownloadBaseFirst' }        foreach ($slug in @($script:Selected.Keys)) {
             $p = $script:CardParts[$slug]
-            if ($p -and -not (Test-Installed $p.Variant $RootBox.Text)) {
+            if ($p) {
                 $script:Selected.Remove($slug)
                 $p.Ring.Visibility = 'Collapsed'; $p.Check.Visibility = 'Collapsed'
                 $p.Circle.Fill = BrushHash '#FFFFFF'; $p.Circle.Stroke = BrushHash '#D6D6D6'
             }
         }
+    } elseif (-not $script:Running -and $StatusText.Text -in @('Download the base files first', 'ดาวน์โหลดไฟล์ฐานก่อนติดตั้งแอพ')) {
+        $StatusText.Text = T 'Ready'
     }
     foreach ($slug in $script:CardParts.Keys) {
         $p = $script:CardParts[$slug]
-        $lockedCard = $script:BaseLocked -and -not (Test-Installed $p.Variant $RootBox.Text)
+        $lockedCard = $script:BaseLocked
         if ($p.Content) { $p.Content.Opacity = if ($lockedCard) { 0.45 } else { 1 } }
         $p.Card.Cursor = if ($lockedCard) { [Windows.Input.Cursors]::Arrow } else { [Windows.Input.Cursors]::Hand }
     }
@@ -2981,6 +2982,18 @@ $Window.Add_Activated({
         if ((Get-InstalledSignature) -ne $script:LastSig) { Refresh-AllCards }
     } catch { Write-GuiError 'activated' $_ }
 })
+
+# Files deleted outside the app (manual delete, purge command) must reflect
+# here without a focus change: poll the on-disk signature every 2 seconds.
+$script:WatchTimer = New-Object Windows.Threading.DispatcherTimer
+$script:WatchTimer.Interval = [TimeSpan]::FromSeconds(2)
+$script:WatchTimer.Add_Tick({
+    try {
+        if (-not $script:Ready -or $script:Running) { return }
+        if ((Get-InstalledSignature) -ne $script:LastSig) { Refresh-AllCards }
+    } catch { Write-GuiError 'watch' $_ }
+})
+$script:WatchTimer.Start()
 
 $InstallBtn.Add_Click({ Start-Engine 'Install' })
 $UninstallBtn.Add_Click({ Start-Engine 'Uninstall' })
