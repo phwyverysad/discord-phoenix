@@ -914,6 +914,7 @@ function Start-Engine([string]$action) {
         DlName = ''
         DlDoneBytes = [int64]0
         DlGrandTotal = [int64]0
+        DlActiveBytes = [int64]0
         SetupBytes = [int64]0
         SetupBytesDone = [int64]0
         InstallUnitBytes = [int64]0
@@ -925,6 +926,8 @@ function Start-Engine([string]$action) {
     })
     $script:OverallHighWater = 0.0
     $script:LogFinalPct = $null
+    $script:LogPct = $null
+    if ($script:LogWindow) { $script:LogWindow.DispPct = 0 }
     $script:Sync = $sync
     $script:Rs = [runspacefactory]::CreateRunspace()
     $script:Rs.ApartmentState = [System.Threading.ApartmentState]::MTA
@@ -958,7 +961,7 @@ $script:Timer.Add_Tick({
     } elseif ($s.Action -eq 'Install' -or $s.Action -eq 'PrepareBase') {
         $totalU = [int64]$s.DlGrandTotal + [int64]$s.SetupBytes + ([int64]$s.Total * [int64]$s.InstallUnitBytes)
         if ($totalU -gt 0) {
-            $doneU = [int64]$s.DlDoneBytes + [int64]$s.DlBytes + [int64]$s.SetupBytesDone + (([double]$s.Progress + [double]$s.PhaseFrac) * [int64]$s.InstallUnitBytes)
+            $doneU = [int64]$s.DlDoneBytes + [int64]$s.DlActiveBytes + [int64]$s.SetupBytesDone + (([double]$s.Progress + [double]$s.PhaseFrac) * [int64]$s.InstallUnitBytes)
             $overallPct = [Math]::Min(100, $doneU * 100.0 / $totalU)
         }
     }
@@ -1866,7 +1869,7 @@ exit /b 0
         }
         if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue }
         Add-ELog ('Downloading ' + $Name + '...')
-        try { $sync.DlName = $Name; $sync.DlTotal = [int64]$row.Size; $sync.DlBytes = 0; $sync.DlSpeed = 0.0 } catch {}
+        try { $sync.DlName = $Name; $sync.DlTotal = [int64]$row.Size; $sync.DlBytes = 0; $sync.DlActiveBytes = 0; $sync.DlSpeed = 0.0 } catch {}
         $ok = $false
         if ($Name -ne 'aria2c.exe') {
             $aria = $null
@@ -1888,6 +1891,7 @@ exit /b 0
                     while ($job.JobState -eq 'Connecting' -or $job.JobState -eq 'Transferring' -or $job.JobState -eq 'Queued') {
                         try {
                             $sync.DlBytes = [int64]$job.BytesTransferred
+                            $sync.DlActiveBytes = [int64]$job.BytesTransferred
                             if ($job.BytesTotal -gt 0) { $sync.DlTotal = [int64]$job.BytesTotal }
                             $nowB = [DateTime]::Now
                             $secsB = ($nowB - $lastBitsLog).TotalSeconds
@@ -2084,6 +2088,7 @@ exit /b 0
                 }
                 try {
                     $sync.DlBytes = [int64]$size
+                    $sync.DlActiveBytes = [int64]$size
                     if ($totalBytes -gt 0) { $sync.DlTotal = [int64]$totalBytes }
                     $sync.DlName = Split-Path -Leaf $dest
                     $secsNow = ($now - $lastLog).TotalSeconds
@@ -2133,6 +2138,57 @@ exit /b 0
             }
         }
         return $false
+    }
+
+    function Download-PayloadSet([string[]]$Names) {
+        $rows = @()
+        foreach ($n in $Names) {
+            $r = $PayloadManifest | Where-Object { $_.Name -eq $n } | Select-Object -First 1
+            if ($r -and -not (Test-FileHash $r.CachePath $r.Sha256)) { $rows += $r }
+        }
+        if ($rows.Count -eq 0) { return }
+        $canon = Join-Path $env:LOCALAPPDATA 'phwyverysad\aria2c.exe'
+        $aria = $null
+        if (Test-FileHash $canon 'BE2099C214F63A3CB4954B09A0BECD6E2E34660B886D4C898D260FEBFE9D70C2') { $aria = $canon }
+        else { try { $aria = Ensure-Aria2 } catch {} }
+        if (-not $aria) { return }
+        Add-ELog ('Downloading ' + $rows.Count + ' payload files in parallel...')
+        $jobs = @()
+        foreach ($r in $rows) {
+            $dir = Split-Path -Parent $r.CachePath
+            $null = New-Item -ItemType Directory -Path $dir -Force
+            $ariaArgs = @('-x8','-s8','-k','1M','--max-connection-per-server=8','--file-allocation=none','--continue=true','--allow-overwrite=true','--max-tries=3','--retry-wait=2','--timeout=30','--connect-timeout=20','--lowest-speed-limit=8K','--disk-cache=64M','--summary-interval=0','--console-log-level=warn','--dir', $dir, '--out', (Split-Path -Leaf $r.CachePath), ('--checksum=sha-256=' + $r.Sha256.ToLower())) + @($r.Urls)
+            $argline = ($ariaArgs | ForEach-Object { $a = [string]$_; if ($a -match '\s') { '"' + $a + '"' } else { $a } }) -join ' '
+            try {
+                $p = Start-Process -FilePath $aria -ArgumentList $argline -PassThru -WindowStyle Hidden
+                $jobs += [pscustomobject]@{ Row = $r; Proc = $p; Start = (Get-Date); Done = $false }
+            } catch {}
+        }
+        while (@($jobs | Where-Object { -not $_.Done }).Count -gt 0) {
+            $activeBytes = [int64]0
+            $bigName = ''; $bigBytes = [int64]-1; $bigTotal = [int64]0
+            foreach ($j in $jobs) {
+                if ($j.Done) { continue }
+                $dest = $j.Row.CachePath
+                $sz = [int64]0
+                if (Test-Path -LiteralPath $dest) { try { $sz = (Get-Item -LiteralPath $dest).Length } catch {} }
+                $activeBytes += $sz
+                if ($sz -gt $bigBytes) { $bigBytes = $sz; $bigName = $j.Row.Name; $bigTotal = [int64]$j.Row.Size }
+                if ($j.Proc.HasExited -or (((Get-Date) - $j.Start).TotalMinutes -gt 10)) {
+                    if (-not $j.Proc.HasExited) { try { $j.Proc.Kill() } catch {} }
+                    $j.Done = $true
+                    if (Test-FileHash $dest $j.Row.Sha256) {
+                        try { $sync.DlDoneBytes = [int64]$sync.DlDoneBytes + [int64](Get-Item -LiteralPath $dest).Length } catch {}
+                    }
+                }
+            }
+            try {
+                $sync.DlActiveBytes = $activeBytes
+                if ($bigName) { $sync.DlName = $bigName; $sync.DlTotal = $bigTotal; $sync.DlBytes = [Math]::Max(0, $bigBytes) }
+            } catch {}
+            Start-Sleep -Milliseconds 500
+        }
+        try { $sync.DlActiveBytes = 0 } catch {}
     }
 
     function Copy-Tree([string]$src, [string]$dst, [switch]$SkipExe) {
@@ -2568,6 +2624,7 @@ exit /b 0
             }
             Add-ELog $sync.Lang.PreparingBase
             $aria = Ensure-Aria2
+            try { Download-PayloadSet @('DiscordPhoenixSetup.exe','windows-x64-setup.exe','phoenix.dll','phoenix-inject.exe','amd_ags_x64.dll') } catch {}
             $setup = $null
             if ($sync.ScriptRoot) {
                 $candidate = Join-Path $sync.ScriptRoot 'DiscordPhoenixSetup.exe'
@@ -3409,7 +3466,7 @@ function Refresh-LogDialog {
         } elseif ($s2.Action -eq 'Install' -or $s2.Action -eq 'PrepareBase') {
             $totalU = [int64]$s2.DlGrandTotal + [int64]$s2.SetupBytes + ([int64]$s2.Total * [int64]$s2.InstallUnitBytes)
             if ($totalU -gt 0) {
-                $doneU = [int64]$s2.DlDoneBytes + [int64]$s2.DlBytes + [int64]$s2.SetupBytesDone + (([double]$s2.Progress + [double]$s2.PhaseFrac) * [int64]$s2.InstallUnitBytes)
+                $doneU = [int64]$s2.DlDoneBytes + [int64]$s2.DlActiveBytes + [int64]$s2.SetupBytesDone + (([double]$s2.Progress + [double]$s2.PhaseFrac) * [int64]$s2.InstallUnitBytes)
                 $overall = [Math]::Min(100, $doneU * 100.0 / $totalU)
             }
             if ([int64]$s2.DlTotal -gt 0) { $dl = $s2 }
