@@ -7,7 +7,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%PHXPS%" %*
 set "PHXCODE=%ERRORLEVEL%"
 del /q "%PHXPS%" >nul 2>&1
 exit /b %PHXCODE%
-: #># Discord Phoenix - 12 Variants: single-file installer.
+: #>
+# Discord Phoenix - 12 Variants: single-file installer.
 # One file, no companion scripts: WPF GUI + download/patch/install/uninstall engine.
 # Run:  powershell -NoProfile -ExecutionPolicy Bypass -File .\DiscordPhoenix.GUI.ps1
 # Headless (tests): -NoGui -PrepareBase | -Install slug[,slug] | -Uninstall slug[,slug] | -RemoveBase [-Root path]
