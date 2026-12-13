@@ -3179,6 +3179,22 @@ $script:WatchTimer.Add_Tick({
 })
 $script:WatchTimer.Start()
 $Window.Add_LocationChanged({ try { if ($script:IslandWindow -and $script:IslandWindow.IsVisible) { Move-IslandToMain } } catch {} })
+$Window.Add_StateChanged({
+    try {
+        if ($Window.WindowState -eq 'Minimized') {
+            if ($script:IslandTimer) { $script:IslandTimer.Stop() }
+            if ($script:IslandHideTimer) { $script:IslandHideTimer.Stop() }
+            if ($script:IslandWindow -and $script:IslandWindow.IsVisible) { $script:IslandWindow.Hide() }
+            $script:IslandShownAt = $null
+        } elseif ($script:IslandPendingText) {
+            $pendingText = $script:IslandPendingText; $pendingKind = $script:IslandPendingKind
+            $script:IslandPendingText = $null; $script:IslandPendingKind = $null
+            Show-IslandNotify $pendingText $pendingKind
+        } elseif ($script:IslandWindow -and $script:IslandWindow.IsVisible) {
+            Move-IslandToMain
+        }
+    } catch {}
+})
 
 $InstallBtn.Add_Click({ Start-Engine 'Install' })
 $UninstallBtn.Add_Click({ Start-Engine 'Uninstall' })
@@ -3416,6 +3432,10 @@ function Move-IslandToMain {
     try {
         $iw3 = $script:IslandWindow
         if (-not $iw3) { return }
+        if ($Window.WindowState -eq 'Minimized') {
+            if ($iw3.IsVisible) { $iw3.Hide() }
+            return
+        }
         if ($Window.IsVisible) {
             $iw3.Left = $Window.Left + [Math]::Max(0, ($Window.Width - $iw3.ActualWidth) / 2)
             $iw3.Top = $Window.Top + 10
@@ -3434,6 +3454,10 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
         $nowIsl = Get-Date
         if ($Text -eq $script:IslandLastText -and $Kind -eq $script:IslandLastKind -and $script:IslandLastAt -and (($nowIsl - $script:IslandLastAt).TotalSeconds -lt 1.2)) { return }
         $script:IslandLastText = $Text; $script:IslandLastKind = $Kind; $script:IslandLastAt = $nowIsl
+        if ($Window.WindowState -eq 'Minimized') {
+            $script:IslandPendingText = $Text; $script:IslandPendingKind = $Kind
+            return
+        }
         # (pill lives inside the main window, so it follows it automatically)
         $geoKey = 'working'
         if ($Kind -eq 'success') { $geoKey = 'success' }
@@ -3469,6 +3493,7 @@ function Show-IslandNotify([string]$Text, [string]$Kind = 'info') {
             $tb = New-Object Windows.Controls.TextBlock
             $tb.FontSize = 12; $tb.FontWeight = 'SemiBold'; $tb.Foreground = BrushHash '#FFFFFF'
             $tb.VerticalAlignment = 'Center'; $tb.TextTrimming = 'CharacterEllipsis'; $tb.MaxWidth = 360
+            [System.Windows.Automation.AutomationProperties]::SetAutomationId($tb, 'IslandText')
             $row.Children.Add($tb) | Out-Null
             $script:IslandWindow = $iw; $script:IslandPill = $pill; $script:IslandIcon = $icon; $script:IslandText = $tb
             $script:IslandGeo = @{
