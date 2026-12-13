@@ -405,7 +405,9 @@ $xaml = @'
         <TextBlock x:Name="TitleText" Text="Discord Phoenix" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#262626" />
       </StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-        <Button x:Name="PurgeBtn" Height="32" Padding="12,0" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Cursor="Hand" Foreground="#A4262C" FontSize="12" />
+        <Button x:Name="PurgeBtn" Width="36" Height="32" Padding="0" Margin="0,0,8,0" Background="#C42B30" BorderBrush="#C42B30" BorderThickness="1" Cursor="Hand" Foreground="#FFFFFF">
+          <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center" />
+        </Button>
         <Button x:Name="LangBtn" Height="32" Padding="12,0" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Cursor="Hand">
           <StackPanel Orientation="Horizontal">
             <TextBlock x:Name="LangGlobe" Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,5,0" />
@@ -848,7 +850,8 @@ function Apply-Language {
     $RootLabel.Text = T 'Root'
     $BrowseBtn.Content = T 'Browse'
     $PrepareText.Text = T 'PrepareBaseButton'
-    $PurgeBtn.Content = T 'RemoveAll'
+    [System.Windows.Automation.AutomationProperties]::SetName($PurgeBtn, (T 'RemoveAll'))
+    $PurgeBtn.ToolTip = T 'RemoveAll'
     $InstallText.Text = T 'Install'
     $UninstallText.Text = T 'Uninstall'
     $CancelBtn.Content = T 'Cancel'
