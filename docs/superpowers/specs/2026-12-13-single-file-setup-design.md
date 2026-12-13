@@ -60,3 +60,36 @@ as the standalone file, then add an explicit payload layer on top:
 3. GUI smoke: launch, window shows 12 cards, close cleanly.
 4. `Expand-PayloadFile` Zip/Gzip smoke on a temp folder (test snippet, not shipped).
 5. Existing `tests/test-base-install.ps1 -Force` only if user approves the destructive run.
+
+## Revision (2026-12-13, after review)
+The user chose to keep only the real GUI, so the standalone `Setup-DiscordPhoenix.ps1`
+was folded into `DiscordPhoenix.GUI.ps1` and the old file deleted:
+
+- Layout: params/encoding/`T` at the top, then the WPF window (cards, search, sidebar,
+  session progress, log dialog, TH/EN), then the engine (`$Variants`, `$EngineLang`,
+  `$PatcherCs`, `Get-DefaultRoot`, `$EngineBlock`), then the headless dispatch, then the
+  window load/show.
+- The engine now runs **in-process** in a runspace. The GUI and the engine share one
+  synchronized hashtable (`$sync`: `Root, Action, Slugs, Variants, Lang, Logs, Done,
+  Error, Progress, Total, PatcherCs, ScriptRoot, …`); a `DispatcherTimer` drains
+  `$sync.Logs` into the UI log/status and drives the session bar; cancel calls
+  `PowerShell.Stop()`.
+- Two engine lines were made runspace-safe: `Add-Type -TypeDefinition $sync.PatcherCs`
+  and `$v = $sync.Variants | …`.
+- The root picker is visible again in the sidebar (default `Get-DefaultRoot`; `-Root`
+  also seeds it); install folder changes rebuild the cards.
+- Cards carry `AutomationProperties.AutomationId = card_<slug>` so tests can locate
+  them, but selection still needs a real mouse click (Borders have no UIA peer).
+- GUI language defaults to EN; the engine gets `$EngineLang[$LangCode]` per run.
+- Headless switches (`-NoGui -PrepareBase/-Install/-Uninstall/-RemoveBase -Root
+  -SkipDefenderExclusion`) are unchanged and still used by the E2E suite.
+- Installed programs are detected automatically: `Test-Installed` now requires the
+  variant client (`<root>\<slug>\Local\DiscordPhoenix\app\Discord.exe`), the cards
+  show the green tint/bar/`✓ Installed` badge from it, and on open the GUI scans the
+  known install folders (`Downloads\71F7~1\Phoenix12`, `%LOCALAPPDATA%\Phoenix12`,
+  `Downloads\Phoenix12`) and switches the install folder to whichever holds the most
+  variants — unless `-Root`/`PHX_GUI_ROOT` pins one. Regaining focus re-scans and
+  rebuilds the grid when the on-disk set changed (installs made outside the GUI).
+- `tests/e2e/E2E-Setup.Tests.ps1` was retargeted to this file: real clicks on cards,
+  language/search/folder-picker/log-dialog checks, install of all 12, per-variant
+  verification + launch, uninstall/reinstall of one variant, close button.
